@@ -27,7 +27,7 @@ export class OpenAIProvider implements AIProvider {
     if (!apiKey && !options.client) {
       throw new RecoverableAIError(
         "AI_CONFIGURATION_ERROR",
-        "Live AI is not configured. Continue in Mock AI mode or add OPENAI_API_KEY to .env.local.",
+        "Live AI is not configured. Continue in deterministic demo mode or add OPENAI_API_KEY to .env.local.",
       );
     }
 
@@ -82,18 +82,18 @@ export class OpenAIProvider implements AIProvider {
       if (error instanceof OpenAI.AuthenticationError || error instanceof OpenAI.PermissionDeniedError) {
         throw new RecoverableAIError(
           "AI_CONFIGURATION_ERROR",
-          "Live AI could not authenticate or access the configured model. Your work is preserved; check the API configuration or use Mock AI mode.",
+          "Live AI could not authenticate or access the configured model. Your work is preserved; check the API configuration or use deterministic demo mode.",
         );
       }
       if (error instanceof OpenAI.APIConnectionTimeoutError) {
         throw new RecoverableAIError(
           "AI_PROVIDER_UNAVAILABLE",
-          "The AI service took too long to respond. Your work is preserved; try again or use Mock AI mode.",
+          "The AI service took too long to respond. Your work is preserved; try again or use deterministic demo mode.",
         );
       }
       throw new RecoverableAIError(
         "AI_PROVIDER_UNAVAILABLE",
-        "The AI service could not complete this request. Your work is preserved; try again or use Mock AI mode.",
+        "The AI service could not complete this request. Your work is preserved; try again or use deterministic demo mode.",
       );
     }
   }

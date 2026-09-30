@@ -129,7 +129,7 @@ export default function ScenarioStudioPage() {
       />
 
       <section className="card" style={{ borderTop: "3px solid var(--rose)", marginBottom: 16 }}>
-        <CardHeader title="Executive scenario narrative" caption="Plain language stays visible beside every inferred numerical path." action={<span className="chip chip-mock">{aiMode === "openai" ? "OpenAI" : "Mock AI"} translator</span>} />
+        <CardHeader title="Executive scenario narrative" caption="Plain language stays visible beside every inferred numerical path." action={<span className="chip chip-mock">{aiMode === "openai" ? "OpenAI" : "Deterministic demo"} translator</span>} />
         <div className="card-body">
           {savedScenarioDrafts.length > 0 && <label className="field" style={{ marginBottom: 12 }}><span>Resume saved draft</span><select className="select" aria-label="Resume saved scenario draft" value={activeScenarioDraftId ?? ""} onChange={(event) => { if (event.target.value) loadScenarioDraft(event.target.value); }}><option value="">Choose a persisted draft…</option>{savedScenarioDrafts.map((draft) => <option value={draft.id} key={draft.id}>{draft.name} · {draft.createdAt.slice(0, 10)}</option>)}</select></label>}
           <label className="field"><span className="chart-summary">Scenario narrative</span><textarea className="textarea narrative-input" value={scenarioNarrative} onChange={(event) => setScenarioNarrative(event.target.value)} data-testid="scenario-narrative" /></label>

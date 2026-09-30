@@ -15,6 +15,11 @@ import {
 } from "./contracts";
 import { riskFactors } from "@/lib/seeds";
 import {
+  classifyCopilotIntent,
+  COPILOT_FACT_KINDS_BY_INTENT,
+  rankCopilotFacts,
+} from "./copilot-policy";
+import {
   DEFAULT_RISK_FACTOR_IDS,
   finiteNumbersFrom,
   resolveEvidenceSection,
@@ -289,24 +294,42 @@ function validateCopilotGrounding(
   result: ScenarioCopilotResponse,
   input: ScenarioCopilotRequest,
 ) {
-  const suppliedIds = new Set(input.facts.map((fact) => fact.id));
+  const factsById = new Map(input.facts.map((fact) => [fact.id, fact]));
   const issues: string[] = [];
+  const expectedIntent = classifyCopilotIntent(input.message, input.page);
+  if (result.intent !== expectedIntent) {
+    issues.push(`intent: Expected ${expectedIntent} for the supplied question and page context`);
+  }
+  const allowedKinds = new Set(COPILOT_FACT_KINDS_BY_INTENT[result.intent]);
   result.selectedFactIds.forEach((id, index) => {
-    if (!suppliedIds.has(id)) {
+    const selected = factsById.get(id);
+    if (!selected) {
       issues.push(`selectedFactIds.${index}: Fact ID was not supplied in the page context`);
+    } else if (!allowedKinds.has(selected.kind)) {
+      issues.push(`selectedFactIds.${index}: ${selected.kind} facts are incompatible with ${result.intent} intent`);
     }
   });
   result.citationFactIds.forEach((id, index) => {
-    if (!suppliedIds.has(id)) {
+    if (!factsById.has(id)) {
       issues.push(`citationFactIds.${index}: Citation fact ID was not supplied in the page context`);
     }
   });
+  const substantive = !["clarification-needed", "out-of-scope", "navigation-guidance"].includes(result.answerCode);
   if (
-    input.facts.length > 0
+    substantive
     && result.selectedFactIds.length === 0
-    && !["clarification-needed", "out-of-scope", "navigation-guidance"].includes(result.answerCode)
   ) {
     issues.push("selectedFactIds: A grounded answer must select at least one supplied fact");
+  }
+  if (substantive && result.citationFactIds.length === 0) {
+    issues.push("citationFactIds: A grounded answer must cite at least one selected fact");
+  }
+  if (result.answerCode === "navigation-guidance" && result.nextActions.length === 0) {
+    issues.push("nextActions: Navigation guidance must include a read-only destination");
+  }
+  const rankedIds = rankCopilotFacts(input.message, expectedIntent, input.facts);
+  if (substantive && rankedIds[0] && !result.selectedFactIds.includes(rankedIds[0])) {
+    issues.push(`selectedFactIds: The most relevant governed fact is ${rankedIds[0]}`);
   }
   return issues;
 }
@@ -375,6 +398,7 @@ const copilotContract = `
   limitation: "synthetic-demonstration"
 }
 Return codes and supplied fact IDs only, never prose or numbers. Select at most four fact IDs from the supplied contextual-facts section. citationFactIds must be a subset of selectedFactIds. nextActions are read-only navigation suggestions, not commands. Use clarification-needed only when the question cannot be grounded in the supplied page context, and out-of-scope only for requests outside assumptions, scenarios, deterministic results, methodology, traceability, or navigation.
+Selected facts must match the intent: assumptions may use assumption/status/traceability facts; scenario may use scenario/status/traceability facts; results may use result facts only; methodology may use methodology/traceability/status facts; traceability may use traceability/assumption/scenario/result facts; navigation may use status facts. Prefer the fact whose ID, label, statement, or source most directly matches the user's wording. A substantive answer must cite at least one selected fact.
 Keep codes semantically paired: assumptions → assumptions-to-review + assumption-review; scenario → scenario-ready + scenario-review; results → drivers-and-impact + result-explanation; methodology → methodology-and-controls + methodology-explanation; traceability → evidence-trace + traceability-explanation; navigation → next-best-action + navigation-guidance. A generic grounded summary may instead use page-context + context-summary. Set needsClarification=true only with clarification-needed + more-context-needed. For out-of-scope use outside-prototype-scope + out-of-scope and return no facts, citations, or actions. Actions must match intent: assumptions may open capture/hypotheses; scenario may open scenarios; results may open outcomes/backtest; methodology may open brief; traceability may open hypotheses/brief; navigation may use any allow-listed action.
 `;
 

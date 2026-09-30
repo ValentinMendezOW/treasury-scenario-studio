@@ -12,7 +12,7 @@ services:
       - key: DATABASE_URL
         value: file:/tmp/treasury-scenario-studio.db
       - key: DEMO_MODE
-        value: "false"
+        value: "true"
       - key: OPENAI_API_KEY
         sync: false
       - key: DEMO_ACCESS_PASSWORD

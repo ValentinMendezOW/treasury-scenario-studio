@@ -18,7 +18,7 @@ export function getAIProviderStatus() {
   return {
     configured,
     mode: mock ? ("mock" as const) : ("openai" as const),
-    label: mock ? "Mock AI" : "OpenAI",
+    label: mock ? "Deterministic demo" : "OpenAI configured",
   };
 }
 

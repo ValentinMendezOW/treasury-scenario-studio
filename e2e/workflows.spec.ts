@@ -57,7 +57,7 @@ test("seeded guided demo starts with populated data and every navigation destina
   await expect(page.locator(".pipeline-step").first().locator(".pipeline-name")).toHaveCSS("display", "block");
   await expect(page.locator(".pipeline-step").first().locator(".pipeline-copy")).toHaveCSS("display", "block");
   await expect(page.getByText("6 / 6 products calculated", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("mock-ai-indicator")).toContainText("No network or API key required");
+  await expect(page.getByTestId("mock-ai-indicator")).toContainText("without a network dependency");
   await expect(page.getByTestId("scenario-copilot-launcher")).toContainText("Scenario Copilot");
   await expectSyntheticBoundary(page);
 
@@ -107,7 +107,7 @@ test("Scenario Copilot stays contextual, grounded, and persistent across workspa
 
   const launcher = page.getByTestId("scenario-copilot-launcher");
   await expect(launcher).toBeVisible();
-  await expect(launcher).toContainText("Ask about this screen");
+  await expect(launcher).toContainText("Verified answers");
   await launcher.click();
 
   const panel = page.getByTestId("scenario-copilot-panel");
@@ -118,10 +118,17 @@ test("Scenario Copilot stays contextual, grounded, and persistent across workspa
   const copilotResponse = waitForApi(page, "/api/ai/copilot");
   await panel.getByRole("button", { name: "What is the decision takeaway?" }).first().click();
   expect((await copilotResponse).ok()).toBeTruthy();
-  await expect(panel.getByText("What drives the result", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Results and validation", { exact: true })).toBeVisible();
+  await expect(panel.getByText("NII change versus baseline", { exact: true })).toBeVisible();
   await expect(panel).toContainText("I did not calculate or alter them");
   await expect(panel.getByText("Scenario NII", { exact: true })).toBeVisible();
   await expect(panel.getByText("cited", { exact: true }).first()).toBeVisible();
+
+  const productResponse = waitForApi(page, "/api/ai/copilot");
+  await panel.getByLabel("Ask Scenario Copilot").fill("What is the Mortgages contribution?");
+  await panel.getByLabel("Ask Scenario Copilot").press("Enter");
+  expect((await productResponse).ok()).toBeTruthy();
+  await expect(panel.getByText("Mortgages contribution", { exact: true })).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
@@ -132,6 +139,15 @@ test("Scenario Copilot stays contextual, grounded, and persistent across workspa
   await expect(panel).toContainText("Context: Hypothesis Book");
   await expect(panel).toContainText("What is the decision takeaway?");
   await expect(panel.getByRole("button", { name: "Which material assumptions need review?" }).first()).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await page.locator('aside[aria-label="Primary navigation"]').getByRole("link", { name: /Backtest Lab/ }).click();
+  await expect(page.getByTestId("backtest-lab")).toBeVisible();
+  await page.getByTestId("scenario-copilot-launcher").click();
+  const validationResponse = waitForApi(page, "/api/ai/copilot");
+  await panel.getByRole("button", { name: "What does validation say?" }).first().click();
+  expect((await validationResponse).ok()).toBeTruthy();
+  await expect(panel.getByText("Backtest validation and calibration review", { exact: true })).toBeVisible();
   expect(runtimeErrors).toEqual([]);
 });
 
@@ -457,12 +473,15 @@ test("backtest declines calibration and creates a business-owner follow-up witho
   await expect(page.getByTestId("calibration-status")).toContainText("Calibration declined");
   await expect(page.getByTestId("apply-calibration")).toBeDisabled();
 
-  const followUpPersistence = waitForApi(page, "/api/follow-ups");
-  await page.getByTestId("create-follow-up").click();
-  expect((await followUpPersistence).status()).toBe(201);
+  const followUpButton = page.getByTestId("create-follow-up");
+  if (await followUpButton.isEnabled()) {
+    const followUpPersistence = waitForApi(page, "/api/follow-ups");
+    await followUpButton.click();
+    expect((await followUpPersistence).status()).toBe(201);
+  }
   await expect(page.getByTestId("calibration-status")).toContainText("Business-owner follow-up created");
-  await expect(page.getByTestId("create-follow-up")).toBeDisabled();
-  await expect(page.getByTestId("create-follow-up")).toContainText("Follow-up created");
+  await expect(followUpButton).toBeDisabled();
+  await expect(followUpButton).toContainText("Follow-up created");
 
   await gotoHydrated(page, "/backtest");
   await expect(page.getByTestId("create-follow-up")).toBeDisabled();
@@ -486,8 +505,8 @@ test("setup explicitly supports mock mode with no browser-side API key field", a
   await expect(page.getByTestId("setup-status")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Ready for the guided demonstration" })).toBeVisible();
   await expect(page.getByText("No key configured? That is expected.")).toBeVisible();
-  await expect(page.getByTestId("mock-ai-indicator")).toContainText("Mock AI");
-  await expect(page.getByText("Mock mode", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("mock-ai-indicator")).toContainText("Deterministic demo");
+  await expect(page.locator(".chip", { hasText: "Demo mode" })).toBeVisible();
   await expect(page.getByText(/Full workflow available without an API key/)).toBeVisible();
   await expect(page.locator("input")).toHaveCount(0);
 

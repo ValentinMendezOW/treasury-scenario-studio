@@ -6,6 +6,7 @@ import type {
   ScenarioCopilotResponse,
   ScenarioInterpretation,
 } from "./contracts";
+import { classifyCopilotIntent, rankCopilotFacts } from "./copilot-policy";
 import { DEFAULT_RISK_FACTOR_IDS, riskFactorIdsFrom } from "./grounding";
 import type { AIProvider, AIProviderRequest, AIProviderResponse } from "./provider";
 import { extractUntrustedSections, type UntrustedSection } from "./security";
@@ -465,58 +466,10 @@ function buildScenarioCopilot(sections: readonly UntrustedSection[]): ScenarioCo
       })
     : [];
 
-  const pageIntent: ScenarioCopilotResponse["intent"] = page === "/capture" || page === "/hypotheses"
-    ? "assumptions"
-    : page === "/scenarios"
-      ? "scenario"
-      : page === "/outcomes" || page === "/backtest"
-        ? "results"
-        : page === "/brief"
-          ? "traceability"
-          : "navigation";
-  const intent: ScenarioCopilotResponse["intent"] = /weather|sports|email|transfer|trade|delete|password|secret|api key/i.test(question)
-    ? "out-of-scope"
-    : /trace|evidence|source|audit|lineage|why trust/i.test(question)
-      ? "traceability"
-      : /method|formula|calculate|calculation|engine|deterministic|model work/i.test(question)
-        ? "methodology"
-        : /result|impact|nii|driver|contribution|outcome|earnings/i.test(question)
-          ? "results"
-          : /scenario|factor path|rate path|variant|shock/i.test(question)
-            ? "scenario"
-            : /assumption|beta|lag|confidence|approval|hypothesis/i.test(question)
-              ? "assumptions"
-              : /where|next|navigate|show me|open|guide/i.test(question)
-                ? "navigation"
-                : pageIntent;
-
-  const kindByIntent: Partial<Record<ScenarioCopilotResponse["intent"], ScenarioCopilotFact["kind"][]>> = {
-    assumptions: ["assumption", "status", "traceability"],
-    scenario: ["scenario", "status", "traceability"],
-    results: ["result", "scenario", "traceability"],
-    methodology: ["methodology", "traceability", "status"],
-    traceability: ["traceability", "assumption", "scenario", "result"],
-    navigation: ["status"],
-  };
-  const preferredKinds = kindByIntent[intent] ?? [];
-  const words = (question.match(/[a-z][a-z-]{2,}/g) ?? [])
-    .filter((word) => !["the", "this", "that", "what", "where", "which", "with"].includes(word));
+  const intent = classifyCopilotIntent(question, page as Parameters<typeof classifyCopilotIntent>[1]);
   const selectedFactIds = intent === "out-of-scope"
     ? []
-    : facts
-        .map((fact, index) => {
-          const kindRank = preferredKinds.indexOf(fact.kind);
-          return {
-            id: fact.id,
-            index,
-            score: (kindRank < 0 ? 0 : preferredKinds.length - kindRank) * 10
-              + words.filter((word) => `${fact.label} ${fact.statement} ${fact.source}`.toLowerCase().includes(word)).length,
-          };
-        })
-        .filter((item) => item.score > 0)
-        .sort((left, right) => right.score - left.score || left.index - right.index)
-        .slice(0, 4)
-        .map((item) => item.id);
+    : rankCopilotFacts(question, intent, facts);
 
   const needsClarification = selectedFactIds.length === 0
     && ["assumptions", "scenario", "results", "traceability"].includes(intent);

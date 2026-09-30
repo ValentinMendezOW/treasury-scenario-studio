@@ -2,7 +2,7 @@ import type {
   AssumptionSnapshot, Product, ProductAssumption, RateSensitivity, RiskFactor,
   Scenario, ScenarioFactorPath, ScenarioRunOutput, VolumeSensitivity,
 } from "./domain";
-import { productNiiContributions, runScenario } from "./engine";
+import { productNiiContributions, quantizeMoney, runScenario } from "./engine";
 import { assumptions, products, riskFactors, scenarios, type StudioScenario } from "./seeds";
 
 export type ScenarioVariant = "mild" | "central" | "severe";
@@ -288,6 +288,10 @@ export function annualNii(output: ScenarioRunOutput) {
 
 export function annualBaselineNii(output: ScenarioRunOutput) {
   return output.monthlyPortfolio.reduce((sum, row) => sum + row.baselineNii, 0);
+}
+
+export function portfolioNiiChange(output: ScenarioRunOutput) {
+  return quantizeMoney(output.attribution.scenarioNii - output.attribution.baselineNii);
 }
 
 /** Build the severe comparison from the selected run's own paths and snapshot. */

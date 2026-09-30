@@ -21,4 +21,20 @@ describe("Scenario Copilot client boundary", () => {
   it("rejects a response that drops the human-review control", () => {
     expect(() => parseCopilotPayload({ data: { ...response, humanReviewRequired: false } })).toThrow(/invalid response/i);
   });
+
+  it("rejects citations and actions that conflict with the governed response", () => {
+    expect(() => parseCopilotPayload({ data: { ...response, citationFactIds: ["result.other"] } })).toThrow(/invalid response/i);
+    expect(() => parseCopilotPayload({ data: { ...response, nextActions: ["open-capture"] } })).toThrow(/invalid response/i);
+  });
+
+  it("rejects clarification responses that retain selected facts", () => {
+    expect(() => parseCopilotPayload({
+      data: {
+        ...response,
+        headlineCode: "more-context-needed",
+        answerCode: "clarification-needed",
+        needsClarification: true,
+      },
+    })).toThrow(/invalid response/i);
+  });
 });

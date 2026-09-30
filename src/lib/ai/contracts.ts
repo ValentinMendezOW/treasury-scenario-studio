@@ -329,7 +329,7 @@ export const ScenarioCopilotRequestSchema = z
       )
       .max(6)
       .default([]),
-    facts: z.array(ScenarioCopilotFactSchema).max(24).default([]),
+    facts: z.array(ScenarioCopilotFactSchema).max(32).default([]),
   })
   .strict()
   .superRefine((value, context) => {
@@ -446,6 +446,13 @@ export const ScenarioCopilotResponseSchema = z
           code: z.ZodIssueCode.custom,
           path: ["headlineCode"],
           message: "Clarification responses must use the more-context headline",
+        });
+      }
+      if (value.selectedFactIds.length || value.citationFactIds.length) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["selectedFactIds"],
+          message: "Clarification responses may not select facts or citations",
         });
       }
     } else if (value.intent === "out-of-scope") {

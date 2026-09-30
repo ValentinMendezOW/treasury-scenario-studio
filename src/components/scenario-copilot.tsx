@@ -15,7 +15,7 @@ import type {
 } from "@/lib/ai/contracts";
 import { formatMoney, formatPercent, formatRate } from "@/lib/format";
 import { products, riskFactors, SYNTHETIC_LABEL } from "@/lib/seeds";
-import { productContributions } from "@/lib/studio-model";
+import { portfolioNiiChange, productContributions } from "@/lib/studio-model";
 import { useStudio } from "@/components/studio-provider";
 import styles from "./scenario-copilot.module.css";
 
@@ -26,6 +26,7 @@ interface ThreadMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  historyContent?: string;
   response?: ScenarioCopilotResponse;
   facts?: ScenarioCopilotFact[];
 }
@@ -94,8 +95,8 @@ const quickPrompts: Record<CopilotPage, string[]> = {
 const headlineCopy: Record<ScenarioCopilotResponse["headlineCode"], string> = {
   "page-context": "Current page, in context",
   "assumptions-to-review": "Judgments that need review",
-  "scenario-ready": "Scenario translation is ready",
-  "drivers-and-impact": "What drives the result",
+  "scenario-ready": "Scenario context",
+  "drivers-and-impact": "Results and validation",
   "methodology-and-controls": "How the result is controlled",
   "evidence-trace": "Trace the decision",
   "next-best-action": "Recommended next step",
@@ -106,8 +107,8 @@ const headlineCopy: Record<ScenarioCopilotResponse["headlineCode"], string> = {
 const answerCopy: Record<ScenarioCopilotResponse["answerCode"], string> = {
   "context-summary": "Here is the governed context available on this screen. The fact cards below are copied from the current application state.",
   "assumption-review": "Material judgment remains a proposal until a person reviews its evidence, status, and owner. The cited facts show what is recorded now.",
-  "scenario-review": "The narrative is translated into explicit factor paths. Confirm every material ambiguity before the deterministic engine is run.",
-  "result-explanation": "The deterministic run supplies the outcome and product drivers below. I am interpreting stored outputs; I did not calculate or alter them.",
+  "scenario-review": "The facts below describe the last completed, human-confirmed scenario. Confirm material ambiguities and rerun after changing a draft.",
+  "result-explanation": "The deterministic run and validation state supply the outcome, product drivers, and calibration status below. I am interpreting stored outputs; I did not calculate or alter them.",
   "methodology-explanation": "The scenario engine—not this copilot—calculates rates, balances, interest, attribution, and NII from the frozen run inputs.",
   "traceability-explanation": "Follow the cited facts from scenario and assumption snapshot to the deterministic result. Each source link opens the governed screen.",
   "navigation-guidance": "The suggested step below opens the part of the workflow that best answers this question.",
@@ -126,6 +127,23 @@ const nextActionCopy: Record<NextAction, { label: string; href: CopilotPage }> =
 
 const copilotPages = new Set(Object.keys(pageLabels));
 const intents = new Set(["assumptions", "scenario", "results", "methodology", "traceability", "navigation", "out-of-scope"]);
+const responseCodes = {
+  assumptions: ["assumptions-to-review", "assumption-review"],
+  scenario: ["scenario-ready", "scenario-review"],
+  results: ["drivers-and-impact", "result-explanation"],
+  methodology: ["methodology-and-controls", "methodology-explanation"],
+  traceability: ["evidence-trace", "traceability-explanation"],
+  navigation: ["next-best-action", "navigation-guidance"],
+} as const;
+const actionsByIntent: Record<ScenarioCopilotResponse["intent"], readonly NextAction[]> = {
+  assumptions: ["open-capture", "open-hypotheses"],
+  scenario: ["open-scenarios"],
+  results: ["open-outcomes", "open-backtest"],
+  methodology: ["open-brief"],
+  traceability: ["open-hypotheses", "open-brief"],
+  navigation: Object.keys(nextActionCopy) as NextAction[],
+  "out-of-scope": [],
+};
 
 function clean(value: string, maximum = 360) {
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, maximum);
@@ -159,7 +177,7 @@ function factorValue(value: number, unit: string) {
 function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): ScenarioCopilotFact[] {
   const {
     aiMode, assumptions, businessFollowUps, calibrationReview, currentRun,
-    evidenceDocuments, interviewComplete, persistenceStatus, scenarioInterpreted,
+    evidenceDocuments, interviewComplete, persistenceStatus,
     selectedProductId,
   } = studio;
   const selectedProduct = products.find((product) => product.id === selectedProductId) ?? products[0];
@@ -167,9 +185,6 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
   const needsReview = assumptions.filter((item) => item.status !== "approved").length;
   const runSource = `Deterministic run ${currentRun.run.id}`;
   const contributions = productContributions(currentRun);
-  const keyContributions = contributions.length > 1
-    ? [contributions[0]!, contributions[contributions.length - 1]!]
-    : contributions;
   const shared: ScenarioCopilotFact[] = [
     fact({
       id: "scenario.current",
@@ -211,17 +226,16 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
       kind: "assumption",
       label: "Assumption review status",
       statement: `${approved} of ${assumptions.length} current assumptions are approved; ${needsReview} still require review.`,
-      source: `Assumption snapshot ${currentRun.run.assumptionSnapshotVersion}`,
+      source: "Current Hypothesis Book",
       href: "/hypotheses",
     }),
     ...assumptions
-      .filter((item) => item.productId === selectedProduct.id)
+      .filter((item) => selectedProductId === "all" || item.productId === selectedProduct.id)
       .sort((left, right) => Number(left.status === "approved") - Number(right.status === "approved") || left.confidence - right.confidence)
-      .slice(0, 3)
       .map((item) => fact({
         id: `assumption.${item.id}`,
         kind: "assumption",
-        label: `${selectedProduct.shortName} · ${item.field}`,
+        label: `${products.find((product) => product.id === item.productId)?.shortName ?? item.productId} · ${item.field}`,
         statement: `${item.field} is ${assumptionValue(item.value, item.textValue, item.unit)}, with ${item.status} status and ${formatPercent(item.confidence)} evidence confidence. Owner: ${item.owner}.`,
         source: `${item.source} · ${item.evidence}`,
         href: "/hypotheses",
@@ -229,6 +243,14 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
   ];
 
   const resultFacts: ScenarioCopilotFact[] = [
+    fact({
+      id: "result.nii-change",
+      kind: "result",
+      label: "NII change versus baseline",
+      statement: `${currentRun.scenario.horizonMonths}-month scenario NII changes by ${formatMoney(portfolioNiiChange(currentRun))} versus baseline.`,
+      source: runSource,
+      href: "/outcomes",
+    }),
     fact({
       id: "result.scenario-nii",
       kind: "result",
@@ -253,7 +275,7 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
       source: runSource,
       href: "/outcomes",
     }),
-    ...keyContributions.map((item) => fact({
+    ...contributions.map((item) => fact({
       id: `result.product.${item.productId}`,
       kind: "result",
       label: `${item.name} contribution`,
@@ -266,7 +288,6 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
   const horizon = currentRun.scenario.horizonMonths;
   const factorFacts = currentRun.confirmedFactorPaths
     .filter((path) => path.month === horizon)
-    .slice(0, 6)
     .map((path) => {
       const definition = riskFactors.find((item) => item.id === path.riskFactorId);
       return fact({
@@ -297,9 +318,9 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
       fact({
         id: "scenario.narrative",
         kind: "scenario",
-        label: "Scenario narrative",
+        label: "Last completed scenario",
         statement: currentRun.scenario.narrative,
-        source: scenarioInterpreted ? "AI interpretation · human-confirmed paths" : "Narrative awaiting interpretation",
+        source: `${runSource} · human-confirmed paths`,
         href: "/scenarios",
       }),
       ...factorFacts,
@@ -308,10 +329,10 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
     "/backtest": [
       ...governance.slice(0, 2),
       fact({
-        id: "status.calibration-review",
-        kind: "status",
-        label: "Calibration review state",
-        statement: `${calibrationReview?.proposedAdjustments.length ?? 0} AI-proposed adjustments and ${businessFollowUps.length} persisted business follow-ups are currently recorded. Every adjustment requires human approval.`,
+        id: "result.calibration-review",
+        kind: "result",
+        label: "Backtest validation and calibration review",
+        statement: `Validation records ${calibrationReview?.proposedAdjustments.length ?? 0} AI-proposed calibration adjustments and ${businessFollowUps.length} persisted business follow-ups. Every adjustment requires human approval.`,
         source: "Backtest Lab review state",
         href: "/backtest",
       }),
@@ -322,7 +343,7 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
         id: "status.ai-provider",
         kind: "status",
         label: "AI provider",
-        statement: `${aiMode === "openai" ? "The server-side OpenAI provider" : "The deterministic offline mock provider"} is active. Credentials are never sent to the browser.`,
+        statement: `${aiMode === "openai" ? "The server-side OpenAI provider is configured" : "The deterministic demo provider is active"}. Credentials are never sent to the browser.`,
         source: "Runtime status",
         href: "/setup",
       }),
@@ -337,7 +358,7 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
     ],
   };
 
-  return [...shared, ...routeFacts[page]].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 24);
+  return [...shared, ...routeFacts[page]].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 32);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -363,7 +384,28 @@ export function parseCopilotPayload(payload: unknown): ScenarioCopilotResponse {
     || value.limitation !== "synthetic-demonstration") {
     throw new Error("Scenario Copilot returned an invalid response. Your conversation is still available to retry.");
   }
-  return value as unknown as ScenarioCopilotResponse;
+  const response = value as unknown as ScenarioCopilotResponse;
+  const selected = new Set(response.selectedFactIds);
+  const citations = new Set(response.citationFactIds);
+  const actions = new Set(response.nextActions);
+  const genericSummary = response.headlineCode === "page-context" && response.answerCode === "context-summary";
+  const expected = response.intent === "out-of-scope" ? null : responseCodes[response.intent];
+  const invalid = selected.size !== response.selectedFactIds.length
+    || citations.size !== response.citationFactIds.length
+    || actions.size !== response.nextActions.length
+    || response.citationFactIds.some((id) => !selected.has(id))
+    || response.nextActions.some((action) => !actionsByIntent[response.intent].includes(action))
+    || response.needsClarification !== (response.answerCode === "clarification-needed")
+    || (response.answerCode === "clarification-needed"
+      && (response.headlineCode !== "more-context-needed" || selected.size > 0 || citations.size > 0))
+    || (response.intent === "out-of-scope"
+      && (response.answerCode !== "out-of-scope" || response.headlineCode !== "outside-prototype-scope" || selected.size > 0 || citations.size > 0 || actions.size > 0))
+    || (response.intent !== "out-of-scope" && response.answerCode !== "clarification-needed" && !genericSummary
+      && (response.headlineCode !== expected?.[0] || response.answerCode !== expected?.[1]));
+  if (invalid) {
+    throw new Error("Scenario Copilot returned an invalid response. Your conversation is still available to retry.");
+  }
+  return response;
 }
 
 function responseFacts(response: ScenarioCopilotResponse, facts: ScenarioCopilotFact[]) {
@@ -397,6 +439,8 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
   const studio = useStudio();
   const page = normalizePage(pathname);
   const facts = useMemo(() => buildFacts(page, studio), [page, studio]);
+  const contextReady = studio.persistenceStatus === "ready" || studio.persistenceStatus === "saved";
+  const contextUnavailable = studio.persistenceStatus === "error";
   const [open, setOpen] = useState(defaultOpen);
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -462,10 +506,12 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
       }
       const result = parseCopilotPayload(payload);
       const content = answerCopy[result.answerCode];
+      const selected = responseFacts(result, request.facts);
       setMessages((current) => [...current, {
         id: crypto.randomUUID(),
         role: "assistant",
         content,
+        historyContent: clean([content, ...selected.map((item) => `${item.label}: ${item.statement}`)].join(" "), 600),
         response: result,
         facts: request.facts,
       }]);
@@ -479,8 +525,8 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
 
   function ask(rawMessage: string) {
     const message = clean(rawMessage, 1_200);
-    if (!message || busy) return;
-    const history = messages.slice(-6).map(({ role, content }) => ({ role, content: clean(content, 600) }));
+    if (!message || busy || !contextReady) return;
+    const history = messages.slice(-6).map(({ role, content, historyContent }) => ({ role, content: clean(historyContent ?? content, 600) }));
     setMessages((current) => [...current, { id: crypto.randomUUID(), role: "user", content: message }]);
     setDraft("");
     void execute({ message, page, history, facts });
@@ -528,8 +574,8 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
           data-testid="scenario-copilot-launcher"
         >
           <span className={styles.launcherIcon}><Bot aria-hidden="true" /></span>
-          <span className={styles.launcherCopy}><strong>Scenario Copilot</strong><small>Ask about this screen</small></span>
-          <span className={styles.liveDot} aria-hidden="true" />
+          <span className={styles.launcherCopy}><strong>Scenario Copilot</strong><small>{contextReady ? "Verified answers" : "Loading context"}</small></span>
+          <span className={contextReady ? styles.liveDot : styles.pendingDot} aria-hidden="true" />
         </button>
       )}
 
@@ -558,7 +604,7 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
 
           <div className={styles.contextBar}>
             <span><MessageSquareText aria-hidden="true" />Context: <strong>{pageLabels[page]}</strong></span>
-            <span className={styles.provider}><i aria-hidden="true" />{studio.aiMode === "openai" ? "OpenAI" : "Demo AI"}</span>
+            <span className={`${styles.provider} ${studio.aiMode === "openai" ? styles.providerConfigured : ""}`}><i aria-hidden="true" />{studio.aiMode === "openai" ? "OpenAI configured" : "Deterministic demo"}</span>
           </div>
 
           <div ref={threadRef} className={styles.thread} role="log" aria-live="polite" aria-relevant="additions text">
@@ -569,7 +615,7 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
                 <p>I can explain assumptions, scenario paths, deterministic results, methodology, and traceability already present on this screen.</p>
                 <div className={styles.promptList} aria-label={`Suggested questions for ${pageLabels[page]}`}>
                   {quickPrompts[page].map((prompt) => (
-                    <button key={prompt} type="button" onClick={() => ask(prompt)} disabled={busy}>
+                    <button key={prompt} type="button" onClick={() => ask(prompt)} disabled={busy || !contextReady}>
                       <span>{prompt}</span><ArrowRight aria-hidden="true" />
                     </button>
                   ))}
@@ -616,6 +662,10 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
               <div className={styles.thinking} role="status"><LoaderCircle aria-hidden="true" />Reading governed context and selecting exact facts…</div>
             )}
 
+            {!contextReady && !busy && (
+              <div className={contextUnavailable ? styles.error : styles.thinking} role="status"><LoaderCircle aria-hidden="true" />{contextUnavailable ? "Governed context is unavailable. Refresh the page before using Copilot." : "Loading the governed state before answers are enabled…"}</div>
+            )}
+
             {error && (
               <div className={styles.error} role="alert">
                 <div><strong>Copilot could not answer.</strong><p>{error}</p></div>
@@ -627,7 +677,7 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
           <div className={styles.composerRegion}>
             {messages.length > 0 && (
               <div className={styles.contextPrompts}>
-                {quickPrompts[page].slice(0, 2).map((prompt) => <button key={prompt} type="button" onClick={() => ask(prompt)} disabled={busy}>{prompt}</button>)}
+                {quickPrompts[page].slice(0, 2).map((prompt) => <button key={prompt} type="button" onClick={() => ask(prompt)} disabled={busy || !contextReady}>{prompt}</button>)}
               </div>
             )}
             <form className={styles.composer} onSubmit={submit}>
@@ -639,12 +689,12 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
                   value={draft}
                   rows={2}
                   maxLength={1_200}
-                  placeholder={`Ask about ${pageLabels[page].toLowerCase()}…`}
+                  placeholder={contextReady ? `Ask about ${pageLabels[page].toLowerCase()}…` : contextUnavailable ? "Governed context unavailable" : "Loading governed context…"}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={onComposerKeyDown}
-                  disabled={busy}
+                  disabled={busy || !contextReady}
                 />
-                <button type="submit" disabled={busy || !draft.trim()} aria-label="Send question"><SendHorizontal aria-hidden="true" /></button>
+                <button type="submit" disabled={busy || !contextReady || !draft.trim()} aria-label="Send question"><SendHorizontal aria-hidden="true" /></button>
               </div>
               <span className={styles.composerHint}>Enter to send · Shift+Enter for a new line</span>
             </form>

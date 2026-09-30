@@ -116,7 +116,7 @@ export default function CapturePage() {
 
       <div className="split-pane">
         <section className="card chat" aria-label="Guided interview conversation">
-          <CardHeader title={`${selectedProduct.shortName} · Product owner interview`} caption={`${aiMode === "openai" ? "OpenAI" : "Mock AI"} · one focused question at a time · ${transcriptState}`} action={<StatusChip status={interviewComplete ? "approved" : "draft"} />} />
+          <CardHeader title={`${selectedProduct.shortName} · Product owner interview`} caption={`${aiMode === "openai" ? "OpenAI" : "Deterministic demo"} · one focused question at a time · ${transcriptState}`} action={<StatusChip status={interviewComplete ? "approved" : "draft"} />} />
           <div className="chat-messages" aria-live="polite">
             {interviewMessages.map((message) => <div className={`message ${message.role}`} key={message.id}><div className="message-avatar">{message.role === "assistant" ? "AI" : "ER"}</div><div><div className="message-bubble">{message.content}</div>{message.evidenceRef && <div className="helper" style={{ marginTop: 4 }}>{message.evidenceRef}</div>}</div></div>)}
           </div>

@@ -292,7 +292,7 @@ export default function BacktestLabPage() {
       </section>
 
       <section className="card" style={{ marginTop: 16 }} aria-labelledby="calibration-title">
-        <CardHeader title="Controlled calibration review" caption={`Deterministic metrics reviewed by ${aiMode === "openai" ? "OpenAI" : "Mock AI"}; no proposal can change a governed assumption without approval.`} action={<span className="chip chip-follow-up">Human approval required</span>} />
+        <CardHeader title="Controlled calibration review" caption={`Deterministic metrics reviewed by ${aiMode === "openai" ? "OpenAI" : "the deterministic demo"}; no proposal can change a governed assumption without approval.`} action={<span className="chip chip-follow-up">Human approval required</span>} />
         <div className="card-body">
           {aiBusy === "calibration" && <div className="callout" role="status" style={{ marginBottom: 14 }}>Reviewing deterministic exceptions against the controlled calibration contract…</div>}
           {aiError && <div className="callout warn" role="alert" style={{ marginBottom: 14 }}>{aiError} The deterministic metrics remain available below.</div>}

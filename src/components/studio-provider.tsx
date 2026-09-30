@@ -935,7 +935,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       // reports no ambiguity, a human must confirm the exact paths before the
       // deterministic engine can consume them.
       setAmbiguitiesAccepted(false);
-      notify(`${aiMode === "openai" ? "OpenAI" : "Mock AI"} interpretation validated against the scenario schema.`);
+      notify(`${aiMode === "openai" ? "OpenAI" : "Deterministic demo"} interpretation validated against the scenario schema.`);
     }).catch((error: unknown) => {
       setAIError(error instanceof Error ? error.message : "Scenario interpretation failed; the narrative is preserved.");
       setScenarioInterpreted(false);

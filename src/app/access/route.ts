@@ -15,6 +15,7 @@ const headers = {
   "Referrer-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
+  "X-Robots-Tag": "noindex, nofollow, noarchive",
 };
 
 function safeNext(value: string | null) {
@@ -45,6 +46,7 @@ function accessPage(next: string, failed: boolean) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
   <title>Access · Treasury Scenario Studio</title>
   <link rel="icon" href="/favicon.ico">
   <style>

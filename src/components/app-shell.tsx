@@ -110,8 +110,8 @@ function AppShellFrame({
         </nav>
         <div className="sidebar-spacer" />
         <div className="mode-card" data-testid="mock-ai-indicator">
-          <div className="mode-row"><span className="mode-title"><Bot aria-hidden="true" size={14} />{aiMode === "openai" ? "OpenAI" : "Mock AI"}</span><span className="mode-dot" aria-hidden="true" /></div>
-          <p className="mode-copy">{aiMode === "openai" ? "Server-side provider active. Credentials never reach the browser." : "Deterministic provider active. No network or API key required."}</p>
+          <div className="mode-row"><span className="mode-title"><Bot aria-hidden="true" size={14} />{aiMode === "openai" ? "OpenAI configured" : "Deterministic demo"}</span><span className="mode-dot" aria-hidden="true" /></div>
+          <p className="mode-copy">{aiMode === "openai" ? "Server-side provider selected. Credentials never reach the browser." : "Validated responses are active without a network dependency."}</p>
           <p className="mode-copy" style={{ marginTop: 5 }}>Audit store: {persistenceStatus === "error" ? "retry needed" : persistenceStatus}</p>
         </div>
       </aside>

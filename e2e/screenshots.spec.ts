@@ -134,7 +134,7 @@ test("capture the eight populated browser-verification screens", async ({ page }
   const copilotResponse = waitForApi(page, "/api/ai/copilot");
   await copilotPanel.getByRole("button", { name: "What is the decision takeaway?" }).first().click();
   expect((await copilotResponse).ok()).toBeTruthy();
-  await expect(copilotPanel.getByText("What drives the result", { exact: true })).toBeVisible();
+  await expect(copilotPanel.getByText("Results and validation", { exact: true })).toBeVisible();
   await capture(page, "08-scenario-copilot.png");
   await page.keyboard.press("Escape");
   await expect(copilotPanel).toBeHidden();

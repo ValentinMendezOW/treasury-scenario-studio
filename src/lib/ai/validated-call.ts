@@ -234,7 +234,7 @@ export async function callStructuredAI<T>(
 
   throw new RecoverableAIError(
     "AI_INVALID_RESPONSE",
-    "The AI response could not be validated. Your work is preserved; try again or continue in Mock AI mode.",
+    "The AI response could not be validated. Your work is preserved; try again or continue in deterministic demo mode.",
     previousIssues,
   );
 }
