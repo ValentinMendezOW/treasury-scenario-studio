@@ -171,6 +171,7 @@ test("capture keeps interview extraction single-flight while AI analysis is pend
       body: JSON.stringify({
         ok: true,
         data: {
+          turnDisposition: "substantive-answer",
           productSummary: "The supplied answer remains a proposal pending human review.",
           identifiedAssumptions: [],
           missingRequiredFields: [],
@@ -193,9 +194,8 @@ test("capture keeps interview extraction single-flight while AI analysis is pend
 
   await input.fill("Retail savings pricing is administered by the bank.");
   await send.click();
-  expect((await persisted).ok()).toBeTruthy();
   await expect.poll(() => interviewRequests).toBe(1);
-  await expect(page.getByText(/Validating the answer against the structured interview contract/)).toBeVisible();
+  await expect(page.getByText(/Classifying the response and validating evidence/)).toBeVisible();
   await expect(input).toBeDisabled();
   await expect(send).toBeDisabled();
   await expect(quickReply).toBeDisabled();
@@ -208,9 +208,67 @@ test("capture keeps interview extraction single-flight while AI analysis is pend
 
   releaseInterview();
   expect((await analyzed).ok()).toBeTruthy();
+  expect((await persisted).ok()).toBeTruthy();
   await expect(input).toBeEnabled();
   await expect(send).toBeEnabled();
   await expect(quickReply).toBeEnabled();
+});
+
+test("capture keeps small talk out of evidence and advances only on a substantive answer", async ({ page }) => {
+  await gotoHydrated(page, "/capture");
+  await page.getByRole("button", { name: "Restart" }).click();
+  const input = page.getByLabel("Interview response");
+  const send = page.getByRole("button", { name: "Send response" });
+  const conversation = page.getByRole("region", { name: "Guided interview conversation" });
+  const firstQuestion = "Is the savings client rate sensitive to interest-rate changes?";
+
+  async function submitTurn(value: string) {
+    const analyzed = waitForApi(page, "/api/ai/interview");
+    const persisted = waitForApi(page, "/api/interviews");
+    await input.fill(value);
+    await send.click();
+    const analysisResponse = await analyzed;
+    expect(analysisResponse.ok()).toBeTruthy();
+    expect((await persisted).ok()).toBeTruthy();
+    return analysisResponse.request().postDataJSON() as {
+      activeQuestionId?: string;
+      latestUserTurn?: string;
+    };
+  }
+
+  await expect(page.getByText("Question 1 of 17")).toBeVisible();
+  const whatIsUpRequest = await submitTurn("What is up");
+  expect(whatIsUpRequest).toMatchObject({
+    activeQuestionId: "client-rate-sensitivity",
+    latestUserTurn: "What is up",
+  });
+  await expect(conversation).toContainText("I did not treat that as evidence or move the interview forward.");
+  await expect(conversation).toContainText(firstQuestion);
+  await expect(page.getByText("Question 1 of 17")).toBeVisible();
+  await expect(page.getByText("Interview complete")).toHaveCount(0);
+  await expect(page.getByTestId("ai-proposal-0")).toHaveCount(0);
+  await expect(conversation).not.toContainText("methodological question tree is complete");
+  await expect(conversation).not.toContainText("Confirm the missing fields");
+
+  const helloRequest = await submitTurn("Hello");
+  expect(helloRequest).toMatchObject({
+    activeQuestionId: "client-rate-sensitivity",
+    latestUserTurn: "Hello",
+  });
+  await expect(page.getByText("Question 1 of 17")).toBeVisible();
+  await expect(conversation.getByText(/conversation only — not evidence/).last()).toBeVisible();
+
+  await gotoHydrated(page, "/capture");
+  await expect(page.getByText("Question 1 of 17")).toBeVisible();
+  await expect(conversation).toContainText(firstQuestion);
+
+  const substantiveRequest = await submitTurn("Yes. The savings client rate is sensitive to policy-rate changes.");
+  expect(substantiveRequest).toMatchObject({
+    activeQuestionId: "client-rate-sensitivity",
+    latestUserTurn: "Yes. The savings client rate is sensitive to policy-rate changes.",
+  });
+  await expect(page.getByText("Question 2 of 17")).toBeVisible();
+  await expect(conversation).toContainText("Is product volume sensitive to interest-rate changes?");
 });
 
 test("capture answer, approval, edit, unknown state, and uploaded evidence flow into review", async ({ page }) => {

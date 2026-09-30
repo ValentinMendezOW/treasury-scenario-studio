@@ -53,10 +53,13 @@ Zod validates structure. Application-level refinement validates referential inte
 - Bounded interview turns and selected document chunks, each with stable IDs.
 - No result values or database mutation capability.
 
-### Output: `ProductInterviewExtraction`
+### Output: `ProductInterviewTurnAnalysisV2`
+
+Version 2 adds governed latest-turn routing. The client sends an allow-listed `activeQuestionId` and a bounded `latestUserTurn`; the server resolves the approved question text and the model returns a required `turnDisposition`. The application waits for this validated disposition before changing interview progress.
 
 | Field | Contract |
 |---|---|
+| `turnDisposition` | `substantive-answer`, `clarification-request`, `small-talk`, or `off-topic`. |
 | `productSummary` | Concise description grounded in supplied evidence. |
 | `identifiedAssumptions[]` | Proposed field/value records described below. |
 | `missingRequiredFields[]` | Required fields with no adequate evidence; never guessed. |
@@ -66,6 +69,8 @@ Zod validates structure. Application-level refinement validates referential inte
 | `evidenceReferences[]` | Stable references used by the extraction. |
 
 Each `identifiedAssumptions[]` item contains `field`, `proposedValue`, `unit`, `confidence`, `sourceType`, `sourceReference`, short `sourceExcerpt`, `rationale`, and `requiresHumanApproval`. A numeric value must use the domain unit; a text or unknown value is explicit. No assumption may cite itself or a missing source.
+
+Only `substantive-answer` advances the question tree or may create evidence, assumptions, gaps, contradictions, or follow-ups. Greetings, clarification requests, and off-topic turns are retained in the conversation but are labeled as non-evidence, receive application-owned copy, and repeat the same active question. Obvious cases such as “Hello,” “What is up,” “What do you mean by pass-through?”, and “I don’t know” are also checked by a deterministic server-owned policy; a conflicting model classification fails validation and receives the single bounded repair attempt. Interview assumptions extracted from a live turn must quote that latest turn verbatim.
 
 The question tree covers rate and volume sensitivity, reference/tenor, fixed/floating behavior, price setter, sensitive components, caps/floors, level/direction dependence, inflection points, regional betas, lag, volume drivers/migration, historical evidence, judgment versus estimation, confidence, and approver.
 

@@ -8,6 +8,7 @@ import type {
 } from "./contracts";
 import { classifyCopilotIntent, rankCopilotFacts } from "./copilot-policy";
 import { DEFAULT_RISK_FACTOR_IDS, riskFactorIdsFrom } from "./grounding";
+import { classifyInterviewTurnDeterministically } from "@/lib/interview-turn";
 import type { AIProvider, AIProviderRequest, AIProviderResponse } from "./provider";
 import { extractUntrustedSections, type UntrustedSection } from "./security";
 
@@ -56,6 +57,22 @@ function monthCount(sentence: string) {
 function buildProductExtraction(
   inputSections: readonly UntrustedSection[],
 ): ProductInterviewExtraction {
+  const latestUserTurn = inputSections.find((section) => section.id === "latest-user-turn")?.content;
+  const turnDisposition = latestUserTurn
+    ? classifyInterviewTurnDeterministically(latestUserTurn)
+    : "substantive-answer";
+  if (turnDisposition !== "substantive-answer") {
+    return {
+      turnDisposition,
+      productSummary: "The latest turn did not provide business evidence for the active interview question.",
+      identifiedAssumptions: [],
+      missingRequiredFields: [],
+      contradictions: [],
+      recommendedFollowUps: [],
+      confidence: 1,
+      evidenceReferences: [],
+    };
+  }
   const assumptions: ProductInterviewExtraction["identifiedAssumptions"] = [];
   const evidence = new Map<string, ProductInterviewExtraction["evidenceReferences"][number]>();
 
@@ -69,15 +86,18 @@ function buildProductExtraction(
   ) {
     const type = sourceType(section.id);
     if (!type) return;
+    const groundedExcerpt = section.id === "interview-transcript"
+      ? excerpt.replace(/^\[[^\]]+\]\s*(?:USER|ASSISTANT)\s*:\s*/i, "")
+      : excerpt;
     assumptions.push({
       ...assumption,
       sourceType: type,
       sourceReference: section.id,
-      sourceExcerpt: excerpt,
+      sourceExcerpt: groundedExcerpt,
       requiresHumanApproval: true,
     });
     if (!evidence.has(section.id)) {
-      evidence.set(section.id, { reference: section.id, sourceType: type, excerpt });
+      evidence.set(section.id, { reference: section.id, sourceType: type, excerpt: groundedExcerpt });
     }
   }
 
@@ -146,6 +166,7 @@ function buildProductExtraction(
   const missingRequiredFields = ["referenceRateId", "betaMid", "lagMonths"]
     .filter((field) => !found.has(field));
   return {
+    turnDisposition,
     productSummary: assumptions.length > 0
       ? `The supplied sources support ${assumptions.length} reviewable product assumption${assumptions.length === 1 ? "" : "s"}.`
       : "No supported product assumptions were identified in the supplied source data.",

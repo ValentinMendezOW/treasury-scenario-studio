@@ -15,6 +15,11 @@ import {
 } from "./contracts";
 import { riskFactors } from "@/lib/seeds";
 import {
+  forcedInterviewDisposition,
+  getInterviewQuestion,
+  type InterviewQuestionId,
+} from "@/lib/interview-turn";
+import {
   classifyCopilotIntent,
   COPILOT_FACT_KINDS_BY_INTENT,
   rankCopilotFacts,
@@ -120,6 +125,25 @@ function validateProductGrounding(
   sections: readonly UntrustedSection[],
 ) {
   const issues: string[] = [];
+  const latestUserTurn = sections.find((section) => section.id === "latest-user-turn")?.content;
+  const expectedDisposition = latestUserTurn ? forcedInterviewDisposition(latestUserTurn) : undefined;
+  if (expectedDisposition && result.turnDisposition !== expectedDisposition) {
+    issues.push(`turnDisposition: Expected ${expectedDisposition} for the latest user turn`);
+  }
+
+  const allowedInterviewFields = new Set(interviewAssumptionUnits.keys());
+  result.missingRequiredFields.forEach((field, index) => {
+    if (!allowedInterviewFields.has(field)) {
+      issues.push(`missingRequiredFields.${index}: Field is not in the server-owned interview allowlist`);
+    }
+  });
+  result.contradictions.forEach((contradiction, contradictionIndex) => {
+    contradiction.fields.forEach((field, fieldIndex) => {
+      if (!allowedInterviewFields.has(field)) {
+        issues.push(`contradictions.${contradictionIndex}.fields.${fieldIndex}: Field is not in the server-owned interview allowlist`);
+      }
+    });
+  });
 
   result.evidenceReferences.forEach((evidence, index) => {
     const source = resolveEvidenceSection(sections, evidence.reference);
@@ -150,6 +174,9 @@ function validateProductGrounding(
     }
     if (!sourceContains(source.content, assumption.sourceExcerpt)) {
       issues.push(`identifiedAssumptions.${index}.sourceExcerpt: Excerpt was not found in its cited source`);
+    }
+    if (latestUserTurn && assumption.sourceType === "interview" && !sourceContains(latestUserTurn, assumption.sourceExcerpt)) {
+      issues.push(`identifiedAssumptions.${index}.sourceExcerpt: Interview evidence must come from the latest user turn`);
     }
     if (!excerptSupportsValue(assumption.sourceExcerpt, assumption.proposedValue)) {
       issues.push(`identifiedAssumptions.${index}.proposedValue: Value was not supported by the cited excerpt`);
@@ -336,6 +363,7 @@ function validateCopilotGrounding(
 
 const interviewContract = `
 {
+  turnDisposition: "substantive-answer" | "clarification-request" | "small-talk" | "off-topic",
   productSummary,
   identifiedAssumptions: [{ field, proposedValue, unit, confidence, sourceType, sourceReference, sourceExcerpt, rationale, requiresHumanApproval }],
   missingRequiredFields: [string],
@@ -345,6 +373,7 @@ const interviewContract = `
   evidenceReferences: [{ reference, sourceType, excerpt }]
 }
 All confidence values are numbers from 0 to 1. sourceType is interview, document, historical, model, manual, or synthetic. Return no more than 3 identified assumptions, 3 missing fields, 2 contradictions, 2 follow-up questions, and 6 evidence references. Prefer facts supported by the latest user turn; do not repeat older assumptions unless needed to identify a contradiction. Keep productSummary to two sentences and every rationale to one sentence. For transcript evidence use sourceReference exactly "interview-transcript"; for document evidence use the exact supplied "document-{id}" section ID. Every sourceExcerpt and evidence excerpt must be a short verbatim substring of its cited source. Every assumption must cite a matching evidenceReferences.reference and use the same sourceType. Never silently supply an absent business assumption; list it as missing instead. requiresHumanApproval is always true for proposed risk assumptions.
+Classify only the latest-user-turn relative to the server-approved active question. Use substantive-answer when the user answers, gives an estimate, says the value is unknown, or declines to answer. Use clarification-request when the user asks what the active question or a term means. Use small-talk for greetings, thanks, or conversational check-ins that do not answer the question. Use off-topic for unrelated requests. "Hello" and "What is up" are small-talk; "What do you mean by pass-through?" is clarification-request; "I don't know" is a substantive-answer; "Write a poem" is off-topic. For any disposition other than substantive-answer, return empty identifiedAssumptions, missingRequiredFields, contradictions, recommendedFollowUps, and evidenceReferences. Only a substantive answer may create interview evidence or gaps. When latest-user-turn is supplied, every interview assumption excerpt must be a verbatim substring of that latest turn. missingRequiredFields and contradiction fields may only be referenceRateId, betaMid, lagMonths, or priceSetter.
 `;
 
 const scenarioContract = `
@@ -406,6 +435,8 @@ export type ProductInterviewInput = {
   transcript: string;
   productContext?: string;
   documents?: readonly { id: string; text: string }[];
+  activeQuestionId?: InterviewQuestionId;
+  latestUserTurn?: string;
 };
 
 export function extractProductInterview(
@@ -415,18 +446,22 @@ export function extractProductInterview(
   const sections: UntrustedSection[] = [
     { id: "interview-transcript", content: input.transcript },
   ];
+  if (input.latestUserTurn) sections.push({ id: "latest-user-turn", content: input.latestUserTurn });
   if (input.productContext) sections.push({ id: "product-context", content: input.productContext });
   input.documents?.forEach((document) => {
     sections.push({ id: `document-${document.id}`, content: document.text });
   });
 
+  const activeQuestion = input.activeQuestionId
+    ? getInterviewQuestion(input.activeQuestionId)
+    : undefined;
   return callStructuredAI({
     provider,
     service: "product-interview",
-    schemaName: "ProductInterviewExtraction",
+    schemaName: "ProductInterviewTurnAnalysisV2",
     schema: ProductInterviewExtractionSchema,
     trustedInstructions:
-      "Act as a Treasury product-interview analyst. Extract only supported assumptions, identify contradictions and gaps, and propose the fewest useful follow-up questions. Evidence references must use the supplied SOURCE_ID or an explicit turn/section identifier present in that source.",
+      `Act as a Treasury product-interview analyst. First classify the latest user turn against the server-approved active question${activeQuestion ? ` (${activeQuestion.id}: ${activeQuestion.text})` : ""}. Extract only supported assumptions from substantive answers, identify contradictions and gaps, and propose the fewest useful follow-up questions. Evidence references must use the supplied SOURCE_ID or an explicit turn/section identifier present in that source. Never treat small-talk, a clarification request, or off-topic text as business evidence.`,
     contractDescription: interviewContract,
     inputSections: sections,
     validateResult: (result, context) =>

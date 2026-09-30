@@ -264,6 +264,7 @@ describe("validated model calls", () => {
       `Turn 14 — Owner: ${sourceExcerpt}`,
     ].join("\n");
     const extraction = {
+      turnDisposition: "substantive-answer" as const,
       productSummary: "Retail savings uses a reviewable middle pass-through assumption.",
       identifiedAssumptions: [{
         field: "betaMid",
@@ -301,6 +302,7 @@ describe("validated model calls", () => {
   it("repairs schema-valid claims whose evidence is absent from the request", async () => {
     const ungrounded = structuredClone(MOCK_PRODUCT_INTERVIEW);
     const grounded = {
+      turnDisposition: "substantive-answer" as const,
       productSummary: "No supported assumptions were identified.",
       identifiedAssumptions: [],
       missingRequiredFields: ["referenceRateId"],
@@ -324,6 +326,7 @@ describe("validated model calls", () => {
   it("repairs an assumption value that is not present in its cited evidence", async () => {
     const transcript = "The middle pass-through estimate is 0.62.";
     const valid = {
+      turnDisposition: "substantive-answer" as const,
       productSummary: "A middle pass-through estimate was supplied for review.",
       identifiedAssumptions: [{
         field: "betaMid",
@@ -865,6 +868,37 @@ describe("MockAIProvider parity", () => {
 
     expect(result.data.identifiedAssumptions).toEqual([]);
     expect(result.data.evidenceReferences).toEqual([]);
+  });
+
+  it.each([
+    ["Hello", "small-talk"],
+    ["What is up", "small-talk"],
+    ["What do you mean by pass-through?", "clarification-request"],
+    ["Write me a poem", "off-topic"],
+  ] as const)("classifies %s as %s without creating evidence", async (latestUserTurn, expected) => {
+    const result = await extractProductInterview(new MockAIProvider(), {
+      transcript: `[INT-test · Turn 1] USER: ${latestUserTurn}`,
+      activeQuestionId: "client-rate-sensitivity",
+      latestUserTurn,
+    });
+
+    expect(result.data.turnDisposition).toBe(expected);
+    expect(result.data.identifiedAssumptions).toEqual([]);
+    expect(result.data.evidenceReferences).toEqual([]);
+    expect(result.data.recommendedFollowUps).toEqual([]);
+  });
+
+  it("grounds a substantive interview extraction in the latest turn and active question", async () => {
+    const latestUserTurn = "Yes. Use the policy rate; the middle pass-through estimate is 0.62.";
+    const result = await extractProductInterview(new MockAIProvider(), {
+      transcript: `[INT-test · Turn 1] USER: ${latestUserTurn}`,
+      activeQuestionId: "client-rate-sensitivity",
+      latestUserTurn,
+    });
+
+    expect(result.data.turnDisposition).toBe("substantive-answer");
+    expect(result.data.identifiedAssumptions.length).toBeGreaterThan(0);
+    expect(result.data.identifiedAssumptions.every((item) => latestUserTurn.includes(item.sourceExcerpt))).toBe(true);
   });
 
   it("honors the requested horizon, source narrative, and risk-factor allowlist", async () => {

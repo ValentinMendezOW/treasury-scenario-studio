@@ -39,6 +39,12 @@ export const ExtractedAssumptionSchema = z
 
 export const ProductInterviewExtractionSchema = z
   .object({
+    turnDisposition: z.enum([
+      "substantive-answer",
+      "clarification-request",
+      "small-talk",
+      "off-topic",
+    ]),
     productSummary: boundedText("Product summary", 2_000),
     identifiedAssumptions: z.array(ExtractedAssumptionSchema).max(3),
     missingRequiredFields: z.array(boundedText("Missing field", 120)).max(3),
@@ -59,6 +65,25 @@ export const ProductInterviewExtractionSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (value.turnDisposition !== "substantive-answer") {
+      const extractionFields = [
+        "identifiedAssumptions",
+        "missingRequiredFields",
+        "contradictions",
+        "recommendedFollowUps",
+        "evidenceReferences",
+      ] as const;
+      extractionFields.forEach((field) => {
+        if (value[field].length > 0) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: "Non-substantive turns cannot create evidence, assumptions, gaps, contradictions, or follow-ups",
+          });
+        }
+      });
+    }
+
     const evidence = new Map(value.evidenceReferences.map((item) => [item.reference, item]));
 
     value.identifiedAssumptions.forEach((assumption, index) => {

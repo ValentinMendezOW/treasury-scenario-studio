@@ -604,7 +604,7 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
 
           <div className={styles.contextBar}>
             <span><MessageSquareText aria-hidden="true" />Context: <strong>{pageLabels[page]}</strong></span>
-            <span className={`${styles.provider} ${studio.aiMode === "openai" ? styles.providerConfigured : ""}`}><i aria-hidden="true" />{studio.aiMode === "openai" ? "OpenAI configured" : "Deterministic demo"}</span>
+            <span className={`${styles.provider} ${studio.aiMode === "openai" ? styles.providerConfigured : ""}`}><i aria-hidden="true" />{studio.aiMode === "openai" ? "OpenAI selected" : "Deterministic demo"}</span>
           </div>
 
           <div ref={threadRef} className={styles.thread} role="log" aria-live="polite" aria-relevant="additions text">

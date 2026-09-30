@@ -1,12 +1,15 @@
 import { z } from "zod";
 
 import { extractProductInterview } from "@/lib/ai/services";
+import { INTERVIEW_QUESTION_IDS } from "@/lib/interview-turn";
 
 import { aiErrorResponse, aiJson, prepareAIRequest, readBoundedJson } from "../_shared";
 
 const requestSchema = z
   .object({
     transcript: z.string().trim().min(1).max(30_000),
+    activeQuestionId: z.enum(INTERVIEW_QUESTION_IDS),
+    latestUserTurn: z.string().trim().min(1).max(2_000),
     productContext: z.string().trim().max(10_000).optional(),
     documents: z
       .array(
@@ -32,4 +35,3 @@ export async function POST(request: Request) {
     return aiErrorResponse(error);
   }
 }
-

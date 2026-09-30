@@ -51,6 +51,7 @@ export default function CapturePage() {
   const selectedProduct = products.find((product) => product.id === selectedProductId) ?? products[1];
   const captured = assumptions.filter((item) => item.productId === selectedProduct.id);
   const governedActionsLocked = persistenceStatus === "saving" || persistenceStatus === "error" || aiBusy === "interview";
+  const interviewInputLocked = governedActionsLocked || interviewComplete;
   const evidencedAssumptions = captured.filter((item) => item.evidence.trim() && item.status !== "unknown" && item.status !== "rejected").length;
   const resumeState = persistenceStatus === "saving" ? "Saving…" : persistenceStatus === "error" ? "Save failed" : persistenceStatus === "saved" ? "Saved just now" : "Loaded from local store";
   const transcriptState = persistenceStatus === "saving" ? "transcript saving" : persistenceStatus === "error" ? "transcript has an unsaved turn" : "transcript stored locally";
@@ -102,7 +103,7 @@ export default function CapturePage() {
       <PageHeader
         eyebrow="01 · Capture"
         title="Guided business interview"
-        subtitle="The Product Interview Analyst follows a governed question tree, adapts follow-ups, and anchors every proposed assumption to an interview turn or document excerpt."
+        subtitle="The Product Interview Analyst classifies each response before progressing and anchors every proposed assumption to an interview turn or document excerpt."
         actions={<><select className="select" aria-label="Select product" value={selectedProductId} onChange={(event) => setSelectedProductId(event.target.value)} disabled={governedActionsLocked} style={{ minWidth: 250 }}>{products.map((product) => <option value={product.id} key={product.id}>{product.shortName}</option>)}</select><button className="btn btn-ghost" onClick={resetInterview} disabled={governedActionsLocked}><RotateCcw aria-hidden="true" />Restart</button></>}
       />
 
@@ -116,27 +117,27 @@ export default function CapturePage() {
 
       <div className="split-pane">
         <section className="card chat" aria-label="Guided interview conversation">
-          <CardHeader title={`${selectedProduct.shortName} · Product owner interview`} caption={`${aiMode === "openai" ? "OpenAI" : "Deterministic demo"} · one focused question at a time · ${transcriptState}`} action={<StatusChip status={interviewComplete ? "approved" : "draft"} />} />
+          <CardHeader title={`${selectedProduct.shortName} · Product owner interview`} caption={`${aiMode === "openai" ? "OpenAI turn routing" : "Deterministic safety mode"} · response classified before progression · ${transcriptState}`} action={<StatusChip status={interviewComplete ? "approved" : "draft"} />} />
           <div className="chat-messages" aria-live="polite">
             {interviewMessages.map((message) => <div className={`message ${message.role}`} key={message.id}><div className="message-avatar">{message.role === "assistant" ? "AI" : "ER"}</div><div><div className="message-bubble">{message.content}</div>{message.evidenceRef && <div className="helper" style={{ marginTop: 4 }}>{message.evidenceRef}</div>}</div></div>)}
           </div>
           {!interviewComplete && <div className="quick-replies" aria-label="Suggested responses">{(quickReplies[interviewStep] ?? ["Use best available estimate", "Mark unknown", "Needs product-owner confirmation"]).map((reply) => <button className="quick-reply" key={reply} disabled={governedActionsLocked} onClick={() => send(reply)}>{reply}</button>)}</div>}
           <form className="chat-compose" onSubmit={handleSubmit(({ answer: value }) => send(value))}>
-            <input className="input" aria-label="Interview response" aria-invalid={!!errors.answer} disabled={governedActionsLocked} {...register("answer")} placeholder={interviewComplete ? "Add a review comment…" : "Answer the current question…"} />
-            <button className="btn btn-primary icon-btn" type="submit" aria-label="Send response" disabled={governedActionsLocked}><Send aria-hidden="true" /></button>
+            <input className="input" aria-label="Interview response" aria-invalid={!!errors.answer} disabled={interviewInputLocked} {...register("answer")} placeholder={interviewComplete ? "Interview complete — review the captured assumptions" : "Answer the current question…"} />
+            <button className="btn btn-primary icon-btn" type="submit" aria-label="Send response" disabled={interviewInputLocked}><Send aria-hidden="true" /></button>
           </form>
           {errors.answer && <div className="helper" role="alert" style={{ color: "var(--danger)", padding: "0 14px 8px" }}>{errors.answer.message}</div>}
           <button className="upload-drop" onClick={() => fileInput.current?.click()}><UploadCloud aria-hidden="true" size={14} />Attach supporting TXT, Markdown, CSV, DOCX, or PDF · maximum 10 MB</button>
           <input ref={fileInput} type="file" hidden accept=".txt,.md,.csv,.docx,.pdf" onChange={(event) => upload(event.target.files?.[0])} />
           {uploadStatus.kind !== "idle" && <div className={`callout ${uploadStatus.kind === "error" ? "warn" : uploadStatus.kind === "success" ? "success" : ""}`} style={{ margin: "0 13px 13px" }} role="status">{uploadStatus.message}</div>}
-          {aiBusy === "interview" && <div className="callout" style={{ margin: "0 13px 13px" }} role="status">Validating the answer against the structured interview contract…</div>}
+          {aiBusy === "interview" && <div className="callout" style={{ margin: "0 13px 13px" }} role="status">Classifying the response and validating evidence against the structured interview contract…</div>}
           {aiError && <div className="callout warn" style={{ margin: "0 13px 13px" }} role="alert">{aiError}</div>}
           {persistenceStatus === "error" && <div className="callout warn" style={{ margin: "0 13px 13px" }} role="alert">The last local save failed. The unsaved turn remains visible. {interviewSavePending ? <button className="mini-btn" style={{ marginLeft: 6 }} onClick={retryInterviewSave}>Retry save</button> : "Refresh to reload the governed record before continuing."}</div>}
         </section>
 
         <aside className="stack sticky-panel" aria-label="Assumptions captured">
           <div className="card">
-            <CardHeader title="Assumptions captured" caption="Structured proposals update beside the conversation; no value is applied silently." action={<span className="chip chip-mock">Live extraction</span>} />
+            <CardHeader title="Assumptions captured" caption="Structured proposals update beside the conversation; no value is applied silently." action={<span className="chip chip-mock">{aiMode === "openai" ? "OpenAI structured extraction" : "Deterministic structured extraction"}</span>} />
             <div className="card-body">
               {!!interviewAnalysis?.identifiedAssumptions.length && <div className="callout" style={{ marginBottom: 10 }}><strong>{interviewAnalysis.identifiedAssumptions.length} grounded AI proposal(s) awaiting review</strong><br />Each proposal below cites the exact supplied turn or document excerpt.</div>}
               {interviewAnalysis?.identifiedAssumptions.map((proposal, index) => <div className="assumption-card" key={`${proposal.field}-${proposal.sourceReference}`} data-testid={`ai-proposal-${index}`}>

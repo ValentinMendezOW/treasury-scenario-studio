@@ -10,6 +10,11 @@ import {
   severeComparisonFromRun, type ScenarioVariant,
 } from "@/lib/studio-model";
 import { factorPathProvenance, type FactorPathEditMetadata } from "@/lib/scenario-provenance";
+import {
+  inferInterviewStep,
+  INTERVIEW_QUESTIONS,
+  interviewAssistantReply,
+} from "@/lib/interview-turn";
 
 export interface MutableAssumption {
   id: string;
@@ -155,26 +160,6 @@ interface StudioContextValue {
   notify: (message: string) => void;
 }
 
-const questions = [
-  "Is the savings client rate sensitive to interest-rate changes?",
-  "Is product volume sensitive to interest-rate changes?",
-  "Which reference rate and tenor best represent the pricing decision?",
-  "Is the product fixed rate, floating rate, or administered?",
-  "Who ultimately sets the client price: the market, the bank, or the contract?",
-  "Which components reprice: FTP only, FTP plus margin, or the full client rate?",
-  "Are there contractual or implicit floors and caps?",
-  "Does pass-through change with the absolute rate level, shock direction, or both?",
-  "What lower and upper inflection points should we use?",
-  "What are the betas below, between, and above those points?",
-  "How many months does it take pricing to converge?",
-  "What drives balance behavior?",
-  "Can balances migrate to another product, and if so where?",
-  "Which historical episodes support these judgments?",
-  "Which elements are expert judgment versus empirically estimated?",
-  "What confidence should be attached to the proposed assumptions?",
-  "Who should approve these assumptions?",
-];
-
 const interviewAssumptionLabels: Record<string, string> = {
   betaMid: "Middle beta",
   lagMonths: "Repricing lag",
@@ -207,7 +192,7 @@ const startingMessages = (interviewId: string): ChatMessage[] => [
     role: "assistant",
     content: "I’ll capture the pricing and balance behavior for Retail interest-bearing savings. I’ll ask one focused question at a time and cite each answer in the proposed assumptions.",
   },
-  { id: "msg-2", role: "assistant", content: questions[0], evidenceRef: `${interviewId} · Turn 1` },
+  { id: "msg-2", role: "assistant", content: INTERVIEW_QUESTIONS[0].text, evidenceRef: `${interviewId} · Active question` },
 ];
 
 const initialAudit: AuditRecord[] = [
@@ -299,7 +284,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [interviewDocuments, setInterviewDocuments] = useState<Array<{ id: string; text: string }>>([]);
   const [evidenceDocuments, setEvidenceDocuments] = useState<EvidenceDocumentRecord[]>([]);
   const [interviewStep, setInterviewStep] = useState(0);
-  const [askedAdaptiveFollowUps, setAskedAdaptiveFollowUps] = useState<string[]>([]);
   const [scenarioId, setScenarioIdState] = useState("rapid-easing");
   const [scenarioNarrative, setScenarioNarrativeState] = useState(scenarios[0].narrative);
   const [scenarioInterpreted, setScenarioInterpreted] = useState(true);
@@ -497,15 +481,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           .filter((message) => message.interviewId === restoredInterviewId && message.role !== "system")
           .map<ChatMessage>((message) => ({ id: message.id, role: message.role as "assistant" | "user", content: message.content, evidenceRef: `${restoredInterviewId} · ${message.createdAt}` }));
         if (restored.length) {
-          const userTurns = restored.filter((message) => message.role === "user").length;
-          if (latestInterview?.status !== "completed" && restored.at(-1)?.role === "user" && userTurns < questions.length) {
-            restored.push({ id: `resume-question-${userTurns}`, role: "assistant", content: questions[userTurns]!, evidenceRef: `${restoredInterviewId} · Resume` });
+          const restoredStep = inferInterviewStep(restored);
+          if (latestInterview?.status !== "completed" && restored.at(-1)?.role === "user") {
+            restored.push({ id: `resume-question-${restoredStep}`, role: "assistant", content: INTERVIEW_QUESTIONS[restoredStep]!.text, evidenceRef: `${restoredInterviewId} · Resume` });
           }
           setInterviewMessages(restored);
-          setInterviewStep(latestInterview?.status === "completed" ? questions.length : Math.min(userTurns, questions.length));
+          setInterviewStep(latestInterview?.status === "completed" ? INTERVIEW_QUESTIONS.length : restoredStep);
         } else {
           setInterviewMessages(startingMessages(restoredInterviewId));
-          setInterviewStep(latestInterview?.status === "completed" ? questions.length : 0);
+          setInterviewStep(latestInterview?.status === "completed" ? INTERVIEW_QUESTIONS.length : 0);
         }
         setPersistenceStatus("ready");
       })
@@ -620,49 +604,96 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   const answerInterview = useCallback((content: string) => {
     const answer = content.trim();
-    if (!answer || interviewRequestInFlight.current) return;
+    const activeQuestion = INTERVIEW_QUESTIONS[interviewStep];
+    if (!answer || !activeQuestion || interviewRequestInFlight.current) return;
     interviewRequestInFlight.current = true;
-    const adaptiveFollowUp = interviewAnalysis?.recommendedFollowUps.find((question) => !askedAdaptiveFollowUps.includes(question));
-    const nextStep = adaptiveFollowUp ? interviewStep : Math.min(interviewStep + 1, questions.length);
-    const nextAssistant = adaptiveFollowUp ?? (nextStep < questions.length
-      ? questions[nextStep]!
-      : "The methodological question tree is complete. Remaining confidence gaps have been routed for human review.");
-    if (adaptiveFollowUp) setAskedAdaptiveFollowUps((current) => [...current, adaptiveFollowUp]);
     const userTurn = interviewMessages.length + 1;
-    setInterviewMessages((current) => [
-      ...current,
-      { id: `msg-user-${Date.now()}`, role: "user", content: answer, evidenceRef: `${activeInterviewId} · Turn ${userTurn}` },
-      ...(nextStep < questions.length || adaptiveFollowUp ? [{ id: `msg-ai-${Date.now()}`, role: "assistant" as const, content: nextAssistant, evidenceRef: `${activeInterviewId} · Turn ${userTurn + 1}` }] : [{ id: `msg-done-${Date.now()}`, role: "assistant" as const, content: nextAssistant, evidenceRef: `${activeInterviewId} · Extraction summary` }]),
-    ]);
-    setInterviewStep(nextStep);
-    const savePayload: InterviewSavePayload = {
-      interviewId: activeInterviewId,
-      productId: selectedProductId,
-      title: "Retail savings pricing and balance behavior",
-      messages: [{ role: "user", content: answer }, { role: "assistant", content: nextAssistant }],
-      completed: nextStep >= questions.length,
-      actor: "demo-operator",
-    };
-    setPendingInterviewSave(savePayload);
-    void persistInterviewExchange(savePayload);
+    const messageStamp = Date.now();
+    const userMessageId = `msg-user-${messageStamp}`;
+    setInterviewMessages((current) => [...current, {
+      id: userMessageId,
+      role: "user",
+      content: answer,
+      evidenceRef: `${activeInterviewId} · Turn ${userTurn} · awaiting classification`,
+    }]);
     const transcript = [...interviewMessages, { role: "user" as const, content: answer }]
       .map((message, index) => `[${activeInterviewId} · Turn ${index + 1}] ${message.role.toUpperCase()}: ${message.content}`)
       .join("\n");
+    const productName = products.find((product) => product.id === selectedProductId)?.shortName ?? "selected product";
     setAIBusy("interview");
     setAIError(null);
     void postJson<ProductInterviewExtraction>("/api/ai/interview", {
       transcript,
+      activeQuestionId: activeQuestion.id,
+      latestUserTurn: answer,
       productContext: `Synthetic product ${selectedProductId}. Extract proposals only; human approval is required.`,
       documents: interviewDocuments,
     }).then((analysis) => {
-      setInterviewAnalysis(analysis);
+      const substantive = analysis.turnDisposition === "substantive-answer";
+      const nextStep = substantive
+        ? Math.min(interviewStep + 1, INTERVIEW_QUESTIONS.length)
+        : interviewStep;
+      const nextQuestion = INTERVIEW_QUESTIONS[nextStep];
+      const nextAssistant = analysis.turnDisposition === "substantive-answer"
+        ? nextQuestion?.text ?? "The governed question tree is complete. Review the extracted assumptions and evidence before approval."
+        : interviewAssistantReply(analysis.turnDisposition, productName, activeQuestion);
+      if (substantive) setInterviewAnalysis(analysis);
+      setInterviewMessages((current) => [
+        ...current.map((message) => message.id === userMessageId
+          ? {
+              ...message,
+              evidenceRef: `${activeInterviewId} · Turn ${userTurn} · ${substantive ? "evidence candidate" : "conversation only — not evidence"}`,
+            }
+          : message),
+        {
+          id: `msg-ai-${messageStamp + 1}`,
+          role: "assistant",
+          content: nextAssistant,
+          evidenceRef: substantive
+            ? `${activeInterviewId} · ${nextQuestion ? "Active question" : "Extraction summary"}`
+            : `${activeInterviewId} · Turn ${userTurn + 1} · no progression`,
+        },
+      ]);
+      setInterviewStep(nextStep);
+      const savePayload: InterviewSavePayload = {
+        interviewId: activeInterviewId,
+        productId: selectedProductId,
+        title: "Retail savings pricing and balance behavior",
+        messages: [{ role: "user", content: answer }, { role: "assistant", content: nextAssistant }],
+        completed: nextStep >= INTERVIEW_QUESTIONS.length,
+        actor: "demo-operator",
+      };
+      setPendingInterviewSave(savePayload);
+      void persistInterviewExchange(savePayload);
     }).catch((error: unknown) => {
+      const recoveryMessage = `I could not validate that response, so I did not treat it as evidence or move the interview forward. Please try again. The current question is: ${activeQuestion.text}`;
+      setInterviewMessages((current) => [
+        ...current.map((message) => message.id === userMessageId
+          ? { ...message, evidenceRef: `${activeInterviewId} · Turn ${userTurn} · not classified` }
+          : message),
+        {
+          id: `msg-ai-${messageStamp + 1}`,
+          role: "assistant",
+          content: recoveryMessage,
+          evidenceRef: `${activeInterviewId} · Turn ${userTurn + 1} · no progression`,
+        },
+      ]);
+      const savePayload: InterviewSavePayload = {
+        interviewId: activeInterviewId,
+        productId: selectedProductId,
+        title: "Retail savings pricing and balance behavior",
+        messages: [{ role: "user", content: answer }, { role: "assistant", content: recoveryMessage }],
+        completed: false,
+        actor: "demo-operator",
+      };
+      setPendingInterviewSave(savePayload);
+      void persistInterviewExchange(savePayload);
       setAIError(error instanceof Error ? error.message : "Interview analysis is temporarily unavailable; your answer is preserved.");
     }).finally(() => {
       interviewRequestInFlight.current = false;
       setAIBusy((current) => current === "interview" ? null : current);
     });
-  }, [activeInterviewId, askedAdaptiveFollowUps, interviewAnalysis, interviewDocuments, interviewMessages, interviewStep, persistInterviewExchange, selectedProductId]);
+  }, [activeInterviewId, interviewDocuments, interviewMessages, interviewStep, persistInterviewExchange, selectedProductId]);
 
   const attachInterviewDocument = useCallback((document: EvidenceDocumentRecord & { text: string }) => {
     const { text, ...record } = document;
@@ -791,7 +822,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     setInterviewMessages(startingMessages(interviewId));
     setInterviewStep(0);
     setInterviewDocuments([]);
-    setAskedAdaptiveFollowUps([]);
     setInterviewAnalysis(null);
     setPendingInterviewSave(null);
     setPersistenceStatus("ready");
@@ -1212,7 +1242,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const value: StudioContextValue = {
     aiMode, aiBusy, aiError, interviewAnalysis, reviewInterviewProposal, scenarioInterpretation, calibrationReview, requestCalibrationReview, persistenceStatus,
     selectedProductId, setSelectedProductId, assumptions: assumptionState, assumptionHistory, updateAssumption,
-    activeInterviewId, interviewMessages, evidenceDocuments, attachInterviewDocument, interviewStep, interviewComplete: interviewStep >= questions.length,
+    activeInterviewId, interviewMessages, evidenceDocuments, attachInterviewDocument, interviewStep, interviewComplete: interviewStep >= INTERVIEW_QUESTIONS.length,
     answerInterview, retryInterviewSave, interviewSavePending: pendingInterviewSave !== null, resetInterview,
     scenarioId, setScenarioId, scenarioNarrative, setScenarioNarrative,
     scenarioInterpreted, interpretScenario, saveScenarioDraft, savedScenarioDrafts, activeScenarioDraftId, loadScenarioDraft, ambiguitiesAccepted, acceptAmbiguities,
