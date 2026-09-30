@@ -126,7 +126,7 @@ describe("AI contracts", () => {
     const assumption = extraction.identifiedAssumptions[0]!;
     const evidence = extraction.evidenceReferences[0]!;
     extraction.identifiedAssumptions = Array.from({ length: 4 }, () => assumption);
-    extraction.missingRequiredFields = Array.from({ length: 4 }, (_, index) => `field-${index}`);
+    extraction.missingRequiredFields = Array.from({ length: 4 }, () => "referenceRateId");
     extraction.contradictions = Array.from({ length: 3 }, (_, index) => ({
       description: `Contradiction ${index}`,
       fields: ["betaMid"],
@@ -147,6 +147,16 @@ describe("AI contracts", () => {
         "evidenceReferences",
       ]));
     }
+  });
+
+  it("rejects interview fields outside the governed parameter allowlist", () => {
+    const extraction = structuredClone(MOCK_PRODUCT_INTERVIEW);
+    const result = ProductInterviewExtractionSchema.safeParse({
+      ...extraction,
+      missingRequiredFields: ["referenceRateTenor"],
+    });
+
+    expect(result.success).toBe(false);
   });
 
   it("requires source evidence and an exact monthly horizon for scenario paths", () => {
@@ -878,12 +888,15 @@ describe("MockAIProvider parity", () => {
     ["What do you mean by pass-through?", "clarification-request"],
     ["Write me a poem", "off-topic"],
   ] as const)("classifies %s as %s without creating evidence", async (latestUserTurn, expected) => {
-    const result = await extractProductInterview(new MockAIProvider(), {
+    const provider = new SequenceProvider([]);
+    const result = await extractProductInterview(provider, {
       transcript: `[INT-test · Turn 1] USER: ${latestUserTurn}`,
       activeQuestionId: "client-rate-sensitivity",
       latestUserTurn,
     });
 
+    expect(provider.requests).toEqual([]);
+    expect(result.provider).toBe("deterministic-guardrail");
     expect(result.data.turnDisposition).toBe(expected);
     expect(result.data.identifiedAssumptions).toEqual([]);
     expect(result.data.evidenceReferences).toEqual([]);

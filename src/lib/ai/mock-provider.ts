@@ -163,7 +163,7 @@ function buildProductExtraction(
   }
 
   const found = new Set(assumptions.map((assumption) => assumption.field));
-  const missingRequiredFields = ["referenceRateId", "betaMid", "lagMonths"]
+  const missingRequiredFields: ProductInterviewExtraction["missingRequiredFields"] = (["referenceRateId", "betaMid", "lagMonths"] as const)
     .filter((field) => !found.has(field));
   return {
     turnDisposition,

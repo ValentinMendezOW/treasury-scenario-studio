@@ -7,6 +7,12 @@ const confidence = z.number().finite().min(0).max(1);
 const finiteNumber = z.number().finite();
 const evidenceReference = boundedText("Evidence reference", 240);
 const evidenceExcerpt = boundedText("Evidence excerpt", 600);
+const interviewAssumptionField = z.enum([
+  "referenceRateId",
+  "betaMid",
+  "lagMonths",
+  "priceSetter",
+]);
 
 export const EvidenceReferenceSchema = z
   .object({
@@ -25,7 +31,7 @@ export const EvidenceReferenceSchema = z
 
 export const ExtractedAssumptionSchema = z
   .object({
-    field: boundedText("Assumption field", 120),
+    field: interviewAssumptionField,
     proposedValue: z.union([boundedText("Proposed value"), finiteNumber, z.boolean()]),
     unit: boundedText("Assumption unit", 80),
     confidence,
@@ -47,13 +53,13 @@ export const ProductInterviewExtractionSchema = z
     ]),
     productSummary: boundedText("Product summary", 2_000),
     identifiedAssumptions: z.array(ExtractedAssumptionSchema).max(3),
-    missingRequiredFields: z.array(boundedText("Missing field", 120)).max(3),
+    missingRequiredFields: z.array(interviewAssumptionField).max(3),
     contradictions: z
       .array(
         z
           .object({
             description: boundedText("Contradiction", 800),
-            fields: z.array(boundedText("Contradictory field", 120)).min(1).max(8),
+            fields: z.array(interviewAssumptionField).min(1).max(4),
             evidenceReferences: z.array(evidenceReference).min(2).max(6),
           })
           .strict(),

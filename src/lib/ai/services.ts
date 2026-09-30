@@ -444,6 +444,26 @@ export function extractProductInterview(
   provider: AIProvider,
   input: ProductInterviewInput,
 ): Promise<StructuredAIResult<ProductInterviewExtraction>> {
+  const forcedDisposition = input.latestUserTurn
+    ? forcedInterviewDisposition(input.latestUserTurn)
+    : undefined;
+  if (forcedDisposition && forcedDisposition !== "substantive-answer") {
+    return Promise.resolve({
+      data: {
+        turnDisposition: forcedDisposition,
+        productSummary: "The latest turn did not provide business evidence for the active interview question.",
+        identifiedAssumptions: [],
+        missingRequiredFields: [],
+        contradictions: [],
+        recommendedFollowUps: [],
+        confidence: 1,
+        evidenceReferences: [],
+      },
+      provider: "deterministic-guardrail",
+      repaired: false,
+      inputTruncated: false,
+    });
+  }
   const sections: UntrustedSection[] = [
     { id: "interview-transcript", content: input.transcript },
   ];
