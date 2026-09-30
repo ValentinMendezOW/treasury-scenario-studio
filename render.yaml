@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: treasury-scenario-studio
+    runtime: node
+    plan: free
+    buildCommand: corepack pnpm install --frozen-lockfile && corepack pnpm build
+    startCommand: corepack pnpm db:reset && corepack pnpm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.17.0"
+      - key: DATABASE_URL
+        value: file:/tmp/treasury-scenario-studio.db
+      - key: DEMO_MODE
+        value: "true"
+      - key: DEMO_ACCESS_PASSWORD
+        sync: false
+      - key: MAX_UPLOAD_MB
+        value: "2"

@@ -30,6 +30,14 @@ Open [http://localhost:3000](http://localhost:3000), select **Run the guided dem
 
 `DEMO_MODE=true` is the default and completes the entire journey, including Scenario Copilot, offline with deterministic mock AI responses. An OpenAI key is optional. To use the live provider, enter a replacement key only through the masked `pnpm run setup` prompt (or place it in `.env.local`), set `DEMO_MODE=false`, and restart the server; never use a `NEXT_PUBLIC_*` variable for a secret.
 
+## Hosted demo from GitHub
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ValentinMendezOW/treasury-scenario-studio)
+
+The committed `render.yaml` deploys the full Next.js application from GitHub as a free Render web service. Authorize Render for this private repository, choose a shared `DEMO_ACCESS_PASSWORD`, and give reviewers the generated `onrender.com` URL plus username `demo`. The hosted build always uses Mock AI and never needs an OpenAI key.
+
+The free service sleeps after 15 idle minutes and can take about a minute to wake. Its synthetic SQLite state is shared while the instance is running and resets on every restart or redeploy, so use it as a single-presenter prototype rather than durable multi-user software.
+
 ## Command reference
 
 The package scripts are the authoritative command surface:

@@ -112,9 +112,10 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] README commands/configuration and final handoff reflect only observed results.
 - [x] Domain-review items and remaining limitations are explicitly listed.
 
-## Observed release evidence — 2026-09-27
+## Observed release evidence — 2026-09-30
 
-- `corepack pnpm verify` passed: ESLint, strict TypeScript, 73/73 Vitest tests across seven files, and the optimized Next.js production build.
+- `corepack pnpm verify` passed: ESLint, strict TypeScript, 76/76 Vitest tests across eight files, and the optimized Next.js production build.
+- A production-mode hosted-demo smoke test passed: the public health check returned 200, protected pages and APIs returned 401 without credentials, and both returned 200 with the configured shared credentials.
 - A clean `corepack pnpm db:reset` followed by `corepack pnpm test:e2e` passed 11/11 Chromium journeys in 1.9 minutes, including a delayed-response regression proving interview extraction remains single-flight.
 - The exact persisted 14-message interview that previously failed at Turn 16 passed through the live OpenAI provider on its first attempt in 9 seconds with grounded evidence and no repair retry.
 - A guarded live Scenario Copilot probe passed through the server-only OpenAI provider with `gpt-5-mini`, grounded structured output, human review required, and no repair attempt.
