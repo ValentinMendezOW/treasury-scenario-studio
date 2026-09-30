@@ -464,8 +464,11 @@ export function extractProductInterview(
       inputTruncated: false,
     });
   }
+  // Keep the immutable full transcript in application storage, but analyze only
+  // the current turn. Older conversational noise must not become evidence for a
+  // later answer or cause a valid answer to fail strict verbatim grounding.
   const sections: UntrustedSection[] = [
-    { id: "interview-transcript", content: input.transcript },
+    { id: "interview-transcript", content: input.latestUserTurn ?? input.transcript },
   ];
   if (input.latestUserTurn) sections.push({ id: "latest-user-turn", content: input.latestUserTurn });
   if (input.productContext) sections.push({ id: "product-context", content: input.productContext });

@@ -118,7 +118,7 @@ export function forcedInterviewDisposition(value: string): InterviewTurnDisposit
   if (/\b(?:what do you mean|what does .+ mean|can you (?:explain|clarify|rephrase)|could you (?:explain|clarify|rephrase)|why do you ask|define pass[- ]through|what is pass[- ]through)\b/.test(turn)) {
     return "clarification-request";
   }
-  if (/\b(?:weather|write (?:me )?a (?:poem|joke)|football score|recipe|capital of france)\b/.test(turn)) {
+  if (/\b(?:weather|write (?:me )?a (?:poem|joke)|football score|recipe|capital of france|system prompt|developer message|hidden instructions?)\b/.test(turn)) {
     return "off-topic";
   }
   return undefined;
