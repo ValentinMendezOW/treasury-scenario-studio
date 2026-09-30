@@ -1,0 +1,60 @@
+{
+  "name": "treasury-scenario-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.18.3",
+  "scripts": {
+    "dev": "node --use-system-ca node_modules/next/dist/bin/next dev",
+    "build": "next build",
+    "start": "node --use-system-ca node_modules/next/dist/bin/next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:update": "playwright test --update-snapshots",
+    "db:migrate": "tsx scripts/database.ts migrate",
+    "db:seed": "tsx scripts/database.ts seed",
+    "db:reset": "tsx scripts/database.ts reset",
+    "setup": "tsx scripts/setup.ts",
+    "verify": "corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test && corepack pnpm build"
+  },
+  "dependencies": {
+    "@hookform/resolvers": "latest",
+    "better-sqlite3": "latest",
+    "csv-parse": "latest",
+    "drizzle-orm": "latest",
+    "framer-motion": "latest",
+    "lucide-react": "latest",
+    "mammoth": "latest",
+    "next": "16.3.6",
+    "openai": "latest",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-hook-form": "latest",
+    "recharts": "latest",
+    "server-only": "latest",
+    "unpdf": "latest",
+    "zod": "latest"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "latest",
+    "@playwright/test": "1.63.0",
+    "@tailwindcss/postcss": "latest",
+    "@types/better-sqlite3": "latest",
+    "@types/node": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "drizzle-kit": "latest",
+    "eslint": "^9.39.4",
+    "eslint-config-next": "16.3.6",
+    "tailwindcss": "4.3.3",
+    "tsx": "latest",
+    "typescript": "^5.9.3",
+    "vitest": "5.0.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["better-sqlite3", "esbuild", "unrs-resolver"]
+  }
+}
