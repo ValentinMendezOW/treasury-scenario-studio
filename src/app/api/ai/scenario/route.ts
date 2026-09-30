@@ -1,11 +1,13 @@
 import { z } from "zod";
 
-import { DEFAULT_RISK_FACTOR_IDS } from "@/lib/ai/grounding";
 import { interpretScenario } from "@/lib/ai/services";
 
 import { aiErrorResponse, aiJson, prepareAIRequest, readBoundedJson } from "../_shared";
 
-const riskFactorIdSchema = z.enum(DEFAULT_RISK_FACTOR_IDS);
+const riskFactorIdSchema = z.string().trim().min(1).max(80).regex(
+  /^[a-z0-9][a-z0-9-]*$/,
+  "Risk-factor IDs may contain only lowercase letters, numbers, and hyphens",
+);
 
 const requestSchema = z
   .object({
@@ -14,7 +16,7 @@ const requestSchema = z
     availableRiskFactors: z
       .array(z.object({ id: riskFactorIdSchema }).passthrough())
       .min(1)
-      .max(DEFAULT_RISK_FACTOR_IDS.length)
+      .max(24)
       .optional(),
   })
   .strict()
