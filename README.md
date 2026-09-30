@@ -34,7 +34,7 @@ Open [http://localhost:3000](http://localhost:3000), select **Run the guided dem
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ValentinMendezOW/treasury-scenario-studio)
 
-The committed `render.yaml` deploys the full Next.js application from GitHub as a free Render web service. Authorize Render for this private repository, choose a shared `DEMO_ACCESS_PASSWORD`, and give reviewers the generated `onrender.com` URL plus username `demo`. The hosted build always uses Mock AI and never needs an OpenAI key.
+The committed `render.yaml` deploys the full Next.js application from GitHub as a free Render web service. Authorize Render for this private repository, choose a shared `DEMO_ACCESS_PASSWORD`, and give reviewers the generated `onrender.com` URL plus that password. The branded access page creates an eight-hour signed, HTTP-only session. The hosted build uses Mock AI unless a new server-side `OPENAI_API_KEY` is configured and `DEMO_MODE` is set to `false`.
 
 The free service sleeps after 15 idle minutes and can take about a minute to wake. Its synthetic SQLite state is shared while the instance is running and resets on every restart or redeploy, so use it as a single-presenter prototype rather than durable multi-user software.
 
