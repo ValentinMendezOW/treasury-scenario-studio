@@ -1,3 +1,5 @@
+import "server-only";
+
 const OPEN_MARKER = "[[BEGIN_UNTRUSTED_DATA]]";
 const CLOSE_MARKER = "[[END_UNTRUSTED_DATA]]";
 

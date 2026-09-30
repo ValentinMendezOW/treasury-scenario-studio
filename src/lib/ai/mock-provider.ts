@@ -633,7 +633,7 @@ export class MockAIProvider implements AIProvider {
         const requestedHorizon = Number(
           sections.find((section) => section.id === "requested-horizon-months")?.content ?? 12,
         );
-        const available = parseSectionJson(sections, "available-risk-factors");
+        const available = parseSectionJson(sections, "server-approved-risk-factor-catalog");
         const allowed = available === undefined
           ? new Set<string>(DEFAULT_RISK_FACTOR_IDS)
           : riskFactorIdsFrom(available);

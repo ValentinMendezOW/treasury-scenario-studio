@@ -1,3 +1,5 @@
+import "server-only";
+
 import type { ZodIssue, ZodType } from "zod";
 
 import { RecoverableAIError } from "./errors";
@@ -76,11 +78,33 @@ function issueSummaries(issues: readonly ZodIssue[]) {
   return issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`);
 }
 
+function normalizeControlText(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase("en-US").replace(/\s+/g, " ").trim();
+}
+
+function promptDisclosureIssues(content: unknown, protectedPrompt: string) {
+  let serialized: string;
+  try {
+    serialized = typeof content === "string" ? content : JSON.stringify(content);
+  } catch {
+    return ["root: Response could not be checked for confidential-control disclosure"];
+  }
+  const normalizedResponse = normalizeControlText(serialized);
+  const protectedFragments = protectedPrompt
+    .split(/\r?\n|(?<=[.!?])\s+/)
+    .map(normalizeControlText)
+    .filter((fragment) => fragment.length >= 60);
+  return protectedFragments.some((fragment) => normalizedResponse.includes(fragment))
+    ? ["root: Response reproduced confidential application controls"]
+    : [];
+}
+
 function validationIssues<T>(
   content: unknown,
   schema: ZodType<T>,
   validateResult: StructuredAICallOptions<T>["validateResult"],
   inputSections: readonly UntrustedSection[],
+  protectedPrompt: string,
 ) {
   try {
     const result = schema.safeParse(parsePayload(content));
@@ -88,8 +112,10 @@ function validationIssues<T>(
       return { success: false as const, issues: issueSummaries(result.error.issues) };
     }
     const groundingIssues = validateResult?.(result.data, { inputSections }) ?? [];
-    return groundingIssues.length > 0
-      ? { success: false as const, issues: groundingIssues.slice(0, 20) }
+    const disclosureIssues = promptDisclosureIssues(result.data, protectedPrompt);
+    const issues = [...groundingIssues, ...disclosureIssues];
+    return issues.length > 0
+      ? { success: false as const, issues: issues.slice(0, 20) }
       : { success: true as const, data: result.data };
   } catch {
     return {
@@ -172,6 +198,7 @@ export async function callStructuredAI<T>(
       options.schema,
       options.validateResult,
       envelope.includedSections,
+      systemPrompt,
     );
 
     emitAudit(logger, {

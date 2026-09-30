@@ -1,3 +1,5 @@
+import "server-only";
+
 import {
   CalibrationReviewSchema,
   ExecutiveNarrativeSchema,
@@ -11,6 +13,7 @@ import {
   type ScenarioCopilotResponse,
   type ScenarioInterpretation,
 } from "./contracts";
+import { riskFactors } from "@/lib/seeds";
 import {
   DEFAULT_RISK_FACTOR_IDS,
   finiteNumbersFrom,
@@ -23,6 +26,71 @@ import {
 import type { AIProvider } from "./provider";
 import type { UntrustedSection } from "./security";
 import { callStructuredAI, type StructuredAIResult } from "./validated-call";
+
+type ScenarioRiskFactorControl = {
+  id: string;
+  unit: string;
+  baseValue: number;
+  minimum: number;
+  maximum: number;
+};
+
+const scenarioRiskFactorCatalog = new Map<string, ScenarioRiskFactorControl>(
+  riskFactors
+    .filter((factor) => (DEFAULT_RISK_FACTOR_IDS as readonly string[]).includes(factor.id))
+    .map((factor) => [
+      factor.id,
+      {
+        id: factor.id,
+        unit: factor.unit === "%" ? "decimal rate" : factor.unit,
+        baseValue: factor.baseValue,
+        minimum: factor.unit === "%" ? -0.05 : 0,
+        maximum: factor.unit === "%" ? 0.3 : 3,
+      },
+    ]),
+);
+
+const interviewAssumptionUnits: ReadonlyMap<string, string> = new Map([
+  ["referenceRateId", "risk-factor identifier"],
+  ["betaMid", "decimal"],
+  ["lagMonths", "months"],
+  ["priceSetter", "category"],
+] as const);
+
+const numberWords: ReadonlyMap<string, number> = new Map([
+  ["zero", 0], ["one", 1], ["two", 2], ["three", 3], ["four", 4], ["five", 5],
+  ["six", 6], ["seven", 7], ["eight", 8], ["nine", 9], ["ten", 10], ["eleven", 11], ["twelve", 12],
+] as const);
+
+function normalizedComparableText(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase("en-US")
+    .replace(/[-_]/g, " ")
+    .replace(/[^a-z0-9.%+]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function excerptSupportsValue(excerpt: string, candidate: string | number | boolean) {
+  const normalized = normalizedComparableText(excerpt);
+  if (typeof candidate === "string") {
+    return normalized.includes(normalizedComparableText(candidate));
+  }
+  if (typeof candidate === "boolean") {
+    return candidate
+      ? /\b(?:true|yes|affirmative)\b/.test(normalized)
+      : /\b(?:false|no|negative)\b/.test(normalized);
+  }
+  const numericValues = [...excerpt.matchAll(/[-+]?\d+(?:\.\d+)?\s*%?/g)].flatMap((match) => {
+    const token = match[0].trim();
+    const value = Number.parseFloat(token);
+    return Number.isFinite(value) ? [value, ...(token.endsWith("%") ? [value / 100] : [])] : [];
+  });
+  const wordValues = normalized.split(" ").flatMap((word) => {
+    const value = numberWords.get(word);
+    return value === undefined ? [] : [value];
+  });
+  return [...numericValues, ...wordValues].some((value) => Math.abs(value - candidate) <= 1e-9);
+}
 
 function serializeData(value: unknown) {
   try {
@@ -64,6 +132,12 @@ function validateProductGrounding(
   });
 
   result.identifiedAssumptions.forEach((assumption, index) => {
+    const expectedUnit = interviewAssumptionUnits.get(assumption.field);
+    if (!expectedUnit) {
+      issues.push(`identifiedAssumptions.${index}.field: Field is not in the server-owned interview allowlist`);
+    } else if (assumption.unit !== expectedUnit) {
+      issues.push(`identifiedAssumptions.${index}.unit: Unit does not match the server-owned field definition`);
+    }
     const source = resolveEvidenceSection(sections, assumption.sourceReference);
     if (!source) {
       issues.push(`identifiedAssumptions.${index}.sourceReference: Reference was not supplied in source data`);
@@ -71,6 +145,9 @@ function validateProductGrounding(
     }
     if (!sourceContains(source.content, assumption.sourceExcerpt)) {
       issues.push(`identifiedAssumptions.${index}.sourceExcerpt: Excerpt was not found in its cited source`);
+    }
+    if (!excerptSupportsValue(assumption.sourceExcerpt, assumption.proposedValue)) {
+      issues.push(`identifiedAssumptions.${index}.proposedValue: Value was not supported by the cited excerpt`);
     }
     const sourceType = expectedSourceType(source.id);
     if (sourceType && assumption.sourceType !== sourceType) {
@@ -101,6 +178,21 @@ function validateScenarioGrounding(
       issues.push(`factorPaths.${index}.riskFactorId: Risk-factor paths must be unique`);
     }
     seen.add(path.riskFactorId);
+    const control = scenarioRiskFactorCatalog.get(path.riskFactorId);
+    if (control) {
+      if (path.unit !== control.unit) {
+        issues.push(`factorPaths.${index}.unit: Unit does not match the server-owned risk-factor catalog`);
+      }
+      if (Math.abs(path.baseValue - control.baseValue) > 1e-9) {
+        issues.push(`factorPaths.${index}.baseValue: Base value does not match the server-owned risk-factor catalog`);
+      }
+      const outOfRangeMonth = path.monthlyValues.findIndex(
+        (value) => value < control.minimum || value > control.maximum,
+      );
+      if (outOfRangeMonth >= 0) {
+        issues.push(`factorPaths.${index}.monthlyValues.${outOfRangeMonth}: Value is outside the server-owned plausible range`);
+      }
+    }
     if (!sourceContains(narrative, path.sourceSentence)) {
       issues.push(`factorPaths.${index}.sourceSentence: Sentence was not found in the scenario narrative`);
     }
@@ -120,6 +212,15 @@ function validateScenarioGrounding(
       if (!allowedRiskFactorIds.has(path.riskFactorId)) {
         issues.push(
           `variants.${variantIndex}.factorPathOverrides.${pathIndex}.riskFactorId: Risk factor is not in the supplied allowlist`,
+        );
+      }
+      const control = scenarioRiskFactorCatalog.get(path.riskFactorId);
+      const outOfRangeMonth = control
+        ? path.monthlyValues.findIndex((value) => value < control.minimum || value > control.maximum)
+        : -1;
+      if (outOfRangeMonth >= 0) {
+        issues.push(
+          `variants.${variantIndex}.factorPathOverrides.${pathIndex}.monthlyValues.${outOfRangeMonth}: Value is outside the server-owned plausible range`,
         );
       }
     });
@@ -323,14 +424,15 @@ export function interpretScenario(
   const requestedRiskFactorIds = input.availableRiskFactors === undefined
     ? new Set<string>(DEFAULT_RISK_FACTOR_IDS)
     : riskFactorIdsFrom(input.availableRiskFactors);
+  const approvedRiskFactors = [...requestedRiskFactorIds]
+    .map((id) => scenarioRiskFactorCatalog.get(id))
+    .filter((factor): factor is ScenarioRiskFactorControl => Boolean(factor));
   const sections: UntrustedSection[] = [{ id: "scenario-narrative", content: input.narrative }];
   sections.push({ id: "requested-horizon-months", content: String(horizonMonths) });
-  if (input.availableRiskFactors !== undefined) {
-    sections.push({
-      id: "available-risk-factors",
-      content: serializeData(input.availableRiskFactors),
-    });
-  }
+  sections.push({
+    id: "server-approved-risk-factor-catalog",
+    content: serializeData(approvedRiskFactors),
+  });
 
   return callStructuredAI({
     provider,
@@ -338,8 +440,8 @@ export function interpretScenario(
     schemaName: "ScenarioInterpretation",
     schema: ScenarioInterpretationSchema,
     trustedInstructions:
-      `Act as a Treasury scenario translator. Convert narrative into reviewable monthly factor paths, preserve traceability to exact source sentences, and expose material ambiguity before any engine run. Offer no more than mild, central, and severe variants. Use exactly ${horizonMonths} months and only these risk-factor IDs: ${[...requestedRiskFactorIds].join(", ") || "none supplied"}.`,
-    contractDescription: `${scenarioContract}\nThe requested horizon is exactly ${horizonMonths} months.`,
+      "Act as a Treasury scenario translator. Convert narrative into reviewable monthly factor paths, preserve traceability to exact source sentences, and expose material ambiguity before any engine run. Offer no more than mild, central, and severe variants. Use the exact requested horizon and only the server-approved risk-factor catalog supplied as bounded source data.",
+    contractDescription: scenarioContract,
     inputSections: sections,
     validateResult: (result, context) => {
       const narrative = context.inputSections.find((section) => section.id === "scenario-narrative")

@@ -1,3 +1,5 @@
+import "server-only";
+
 import type { UntrustedSection } from "./security";
 
 export const DEFAULT_RISK_FACTOR_IDS = [
@@ -8,6 +10,8 @@ export const DEFAULT_RISK_FACTOR_IDS = [
   "competitor-rate",
   "prepayment-index",
 ] as const;
+
+const APPROVED_RISK_FACTOR_IDS = new Set<string>(DEFAULT_RISK_FACTOR_IDS);
 
 export function normalizeEvidenceText(value: string) {
   return value.normalize("NFKC").toLocaleLowerCase("en-US").replace(/\s+/g, " ").trim();
@@ -36,7 +40,7 @@ export function riskFactorIdsFrom(value: unknown) {
     if (depth > 8) return;
     if (typeof item === "string") {
       const id = item.trim();
-      if (id) ids.add(id);
+      if (APPROVED_RISK_FACTOR_IDS.has(id)) ids.add(id);
       return;
     }
     if (!item || typeof item !== "object" || visited.has(item)) return;
@@ -48,7 +52,9 @@ export function riskFactorIdsFrom(value: unknown) {
 
     const record = item as Record<string, unknown>;
     for (const key of ["id", "riskFactorId"] as const) {
-      if (typeof record[key] === "string" && record[key].trim()) ids.add(record[key].trim());
+      if (typeof record[key] === "string" && APPROVED_RISK_FACTOR_IDS.has(record[key].trim())) {
+        ids.add(record[key].trim());
+      }
     }
     Object.values(record).forEach((entry) => {
       if (entry && typeof entry === "object") visit(entry, depth + 1);
