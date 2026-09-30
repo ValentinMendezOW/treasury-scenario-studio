@@ -297,6 +297,8 @@ describe("validated model calls", () => {
     expect(provider.requests[0]!.systemPrompt).toContain("Return no more than 3 identified assumptions");
     expect(provider.requests[0]!.systemPrompt).toContain('sourceReference exactly "interview-transcript"');
     expect(provider.requests[0]!.systemPrompt).toContain("short verbatim substring");
+    expect(provider.requests[0]!.systemPrompt).toContain('referenceRateId with unit "risk-factor identifier"');
+    expect(provider.requests[0]!.systemPrompt).toContain("qualitative without establishing one of these four parameters");
   });
 
   it("repairs schema-valid claims whose evidence is absent from the request", async () => {
