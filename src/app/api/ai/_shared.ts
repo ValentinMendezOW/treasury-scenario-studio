@@ -19,6 +19,10 @@ export class SafeRequestError extends Error {
   }
 }
 
+function firstHeaderValue(value: string | null) {
+  return value?.split(",", 1)[0]?.trim() || null;
+}
+
 export function assertSameOrigin(request: Request) {
   const fetchSite = request.headers.get("sec-fetch-site");
   if (fetchSite === "cross-site") {
@@ -36,7 +40,18 @@ export function assertSameOrigin(request: Request) {
   } catch {
     throw new SafeRequestError(403, "The request origin is invalid.");
   }
-  const expected = new URL(request.url);
+  const requestUrl = new URL(request.url);
+  const host = firstHeaderValue(request.headers.get("x-forwarded-host"))
+    ?? request.headers.get("host")
+    ?? requestUrl.host;
+  const protocol = firstHeaderValue(request.headers.get("x-forwarded-proto"))
+    ?? requestUrl.protocol.replace(":", "");
+  let expected: URL;
+  try {
+    expected = new URL(`${protocol}://${host}`);
+  } catch {
+    throw new SafeRequestError(403, "The request origin is not allowed.");
+  }
   const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
   const exactMatch = supplied.origin === expected.origin;
   const equivalentLoopback = loopback.has(supplied.hostname) && loopback.has(expected.hostname)

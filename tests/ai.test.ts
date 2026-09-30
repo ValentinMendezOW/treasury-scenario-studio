@@ -446,6 +446,22 @@ describe("AI trust boundaries", () => {
     expect(() => assertSameOrigin(new Request("http://127.0.0.1:3000/api/ai/copilot", {
       headers: { origin: "http://localhost:3000" },
     }))).not.toThrow();
+    expect(() => assertSameOrigin(new Request("http://render.internal/api/ai/copilot", {
+      headers: {
+        host: "render.internal",
+        origin: "https://studio.example",
+        "x-forwarded-host": "studio.example",
+        "x-forwarded-proto": "https",
+      },
+    }))).not.toThrow();
+    expect(() => assertSameOrigin(new Request("http://render.internal/api/ai/copilot", {
+      headers: {
+        host: "render.internal",
+        origin: "https://attacker.example",
+        "x-forwarded-host": "studio.example",
+        "x-forwarded-proto": "https",
+      },
+    }))).toThrow("The request origin is not allowed");
   });
 
   it("does not trust caller-controlled proxy IP headers for throttling", () => {
