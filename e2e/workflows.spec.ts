@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, test, type Page, type Response } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 
 test.use({ baseURL: "http://localhost:3000" });
 
@@ -44,6 +44,36 @@ function collectRuntimeErrors(page: Page) {
 async function expectSyntheticBoundary(page: Page) {
   await expect(page.getByRole("note")).toContainText(syntheticLabel);
   await expect(page.locator(".footer-disclaimer")).toContainText("Not approved for regulatory");
+}
+
+async function expectReviewActionsInline(group: Locator) {
+  await expect(group).toBeVisible();
+  const layout = await group.getByRole("button").evaluateAll((elements) => elements.map((element) => {
+    const button = element as HTMLButtonElement;
+    const buttonRect = button.getBoundingClientRect();
+    const iconRect = button.querySelector("svg")?.getBoundingClientRect();
+    const labelNode = Array.from(button.childNodes).find((node) =>
+      node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim()));
+    const labelRange = labelNode ? document.createRange() : undefined;
+    if (labelNode && labelRange) labelRange.selectNodeContents(labelNode);
+    const labelRects = labelRange ? Array.from(labelRange.getClientRects()) : [];
+    const labelRect = labelRects[0];
+    const style = getComputedStyle(button);
+    return {
+      top: buttonRect.top,
+      height: buttonRect.height,
+      display: style.display,
+      whiteSpace: style.whiteSpace,
+      labelLines: labelRects.length,
+      iconAndLabelOverlap: !iconRect || !labelRect
+        || (iconRect.bottom >= labelRect.top && labelRect.bottom >= iconRect.top),
+    };
+  }));
+
+  expect(layout.length).toBeGreaterThan(1);
+  expect(layout.every((item) => ["flex", "inline-flex"].includes(item.display) && item.whiteSpace === "nowrap")).toBeTruthy();
+  expect(layout.every((item) => item.height >= 38 && item.labelLines <= 1 && item.iconAndLabelOverlap)).toBeTruthy();
+  expect(Math.max(...layout.map((item) => item.top)) - Math.min(...layout.map((item) => item.top))).toBeLessThanOrEqual(1);
 }
 
 test("seeded guided demo starts with populated data and every navigation destination works", async ({ page }) => {
@@ -333,8 +363,10 @@ test("capture answer, approval, edit, unknown state, and uploaded evidence flow 
   const proposal = page.getByTestId("ai-proposal-0");
   await expect(proposal).toBeVisible();
   await expect(proposal).toContainText("Human approval required");
+  await expectReviewActionsInline(proposal.locator(".assumption-actions"));
   await expect(page.getByText(/grounded AI proposal\(s\) awaiting review/)).toBeVisible();
   await expect(beta.getByText("draft", { exact: true })).toBeVisible();
+  await expectReviewActionsInline(beta.locator(".assumption-actions"));
 
   const informationalProposal = page.locator('[data-testid^="ai-proposal-"]').filter({ hasText: "priceSetter" });
   await expect(informationalProposal).toContainText("Informational · not consumed by engine");
