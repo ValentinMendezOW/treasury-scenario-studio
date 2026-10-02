@@ -6,7 +6,7 @@ Interest-rate and NII sensitivity are the implemented prototype scope. Liquidity
 
 > **Synthetic demonstration data — not a regulatory model or forecast.**
 
-The product journey is **Capture → Structure → Scenario → Calculate → Validate**. A persistent, contextual **Scenario Copilot** can explain the current page and select grounded facts, while the deterministic TypeScript engine alone calculates balances, rates, interest, NII, attribution, and backtest metrics.
+The product journey is **Capture → Structure → Scenario → Calculate → Validate**. A persistent, contextual **Scenario Copilot** can explain the current page and select grounded facts, while the deterministic TypeScript engine alone calculates balances, rates, interest, NII, attribution, backtest metrics, and constrained multi-scenario optimization proposals.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ Open [http://localhost:3000](http://localhost:3000), select **Run the guided dem
 
 1. `/capture` — answer or review the synthetic savings interview.
 2. `/hypotheses` — inspect evidence, approve an assumption, and see version history.
-3. `/scenarios` — choose Rapid easing, review its factor paths, and accept the documented ambiguity.
+3. `/scenarios` — choose Rapid easing, review its factor paths, and accept the documented ambiguity; or use the balance-sheet optimizer to rank a constrained same-side reallocation across multiple seeded scenarios.
 4. `/outcomes` — run the deterministic scenario and inspect NII, product contribution, attribution, and reconciliation.
 5. `/backtest` — review the 36-month synthetic replay and create a business-owner follow-up without applying a calibration automatically.
 6. `/brief` — open the executive summary and print/export the demonstration result.

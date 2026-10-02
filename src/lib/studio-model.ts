@@ -38,6 +38,26 @@ export interface StudioRunOptions {
   parameterOverrides?: ProductParameterOverrides;
 }
 
+export type OptimizationTarget = "average-annual-nii" | "worst-case-annual-nii";
+
+export interface BalanceOptimizationResult {
+  target: OptimizationTarget;
+  scenarioIds: string[];
+  reallocationShare: number;
+  fromProductId: string | null;
+  toProductId: string | null;
+  transferAmount: number;
+  baselineScore: number;
+  optimizedScore: number;
+  scenarioResults: Array<{
+    scenarioId: string;
+    scenarioName: string;
+    baselineAnnualNii: number;
+    optimizedAnnualNii: number;
+    improvement: number;
+  }>;
+}
+
 const factorById: Map<string, (typeof riskFactors)[number]> = new Map(riskFactors.map((factor) => [factor.id, factor]));
 
 function toProduct(product: (typeof products)[number]): Product {
@@ -292,6 +312,92 @@ export function annualBaselineNii(output: ScenarioRunOutput) {
 
 export function portfolioNiiChange(output: ScenarioRunOutput) {
   return quantizeMoney(output.attribution.scenarioNii - output.attribution.baselineNii);
+}
+
+/**
+ * Deterministic, transparent one-step balance reallocation search. It preserves
+ * total balances within the asset or liability side and never mutates the
+ * governed snapshot; the result is a proposal for human review.
+ */
+export function optimizeBalanceSheet(input: {
+  snapshot: AssumptionSnapshot;
+  scenarioIds: string[];
+  target: OptimizationTarget;
+  reallocationShare: number;
+  variant?: ScenarioVariant;
+}): BalanceOptimizationResult {
+  const scenarioIds = [...new Set(input.scenarioIds)];
+  if (scenarioIds.length < 2) throw new RangeError("select at least two scenarios");
+  if (!Number.isFinite(input.reallocationShare) || input.reallocationShare <= 0 || input.reallocationShare > 0.25) {
+    throw new RangeError("reallocation share must be greater than zero and no more than 25%");
+  }
+  const selectedScenarios = scenarioIds.map((id) => {
+    const scenario = scenarios.find((candidate) => candidate.id === id);
+    if (!scenario) throw new RangeError(`unknown optimization scenario: ${id}`);
+    return scenario;
+  });
+  const variant = input.variant ?? "central";
+  const evaluate = (snapshot: AssumptionSnapshot, suffix: string) => selectedScenarios.map((scenario, index) => ({
+    scenarioId: scenario.id,
+    scenarioName: scenario.name,
+    annualNii: annualNii(calculateStudioRun(scenario.id, variant, {}, {
+      runId: `OPT-${suffix}-${index + 1}`,
+      runSequence: index + 1,
+      snapshot,
+      horizonMonths: scenario.horizonMonths,
+    })),
+  }));
+  const score = (values: Array<{ annualNii: number }>) => input.target === "worst-case-annual-nii"
+    ? Math.min(...values.map((item) => item.annualNii))
+    : values.reduce((sum, item) => sum + item.annualNii, 0) / values.length;
+
+  const baseline = evaluate(input.snapshot, "BASE");
+  let best = {
+    fromProductId: null as string | null,
+    toProductId: null as string | null,
+    transferAmount: 0,
+    score: score(baseline),
+    values: baseline,
+  };
+
+  for (const from of input.snapshot.products) {
+    for (const to of input.snapshot.products) {
+      if (from.id === to.id || from.assetLiabilityType !== to.assetLiabilityType) continue;
+      const transferAmount = quantizeMoney(from.currentBalance * input.reallocationShare);
+      const candidateSnapshot: AssumptionSnapshot = {
+        ...input.snapshot,
+        version: `${input.snapshot.version}-OPT-${from.id}-${to.id}`,
+        products: input.snapshot.products.map((product) => product.id === from.id
+          ? { ...product, currentBalance: quantizeMoney(product.currentBalance - transferAmount) }
+          : product.id === to.id
+            ? { ...product, currentBalance: quantizeMoney(product.currentBalance + transferAmount) }
+            : product),
+      };
+      const values = evaluate(candidateSnapshot, `${from.id}-${to.id}`);
+      const candidateScore = score(values);
+      if (candidateScore > best.score) {
+        best = { fromProductId: from.id, toProductId: to.id, transferAmount, score: candidateScore, values };
+      }
+    }
+  }
+
+  return {
+    target: input.target,
+    scenarioIds,
+    reallocationShare: input.reallocationShare,
+    fromProductId: best.fromProductId,
+    toProductId: best.toProductId,
+    transferAmount: best.transferAmount,
+    baselineScore: score(baseline),
+    optimizedScore: best.score,
+    scenarioResults: baseline.map((baselineResult, index) => ({
+      scenarioId: baselineResult.scenarioId,
+      scenarioName: baselineResult.scenarioName,
+      baselineAnnualNii: baselineResult.annualNii,
+      optimizedAnnualNii: best.values[index]?.annualNii ?? baselineResult.annualNii,
+      improvement: quantizeMoney((best.values[index]?.annualNii ?? baselineResult.annualNii) - baselineResult.annualNii),
+    })),
+  };
 }
 
 /** Build the severe comparison from the selected run's own paths and snapshot. */

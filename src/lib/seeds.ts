@@ -12,6 +12,7 @@ export interface StudioProduct {
   referenceRateId: string;
   rateType: "fixed" | "floating" | "administered";
   pricingMechanic: "ftp-only" | "ftp-plus-margin" | "full-client-rate";
+  pricingScope: "whole-book" | "new-and-renewal" | "new-production-only";
   priceSetter: "market" | "bank" | "contract";
   lowerInflectionRate: number;
   upperInflectionRate: number;
@@ -83,7 +84,7 @@ export const products: StudioProduct[] = [
   {
     id: "retail-nib-dda", shortName: "Demand deposits", name: "Retail non-interest-bearing demand deposits",
     segment: "Retail", productType: "Demand deposit", side: "liability", balance: 3_200_000_000,
-    baseClientRate: 0.0005, referenceRateId: "policy-rate", rateType: "administered", pricingMechanic: "ftp-only",
+    baseClientRate: 0.0005, referenceRateId: "policy-rate", rateType: "administered", pricingMechanic: "ftp-only", pricingScope: "whole-book",
     priceSetter: "bank", lowerInflectionRate: 0.02, upperInflectionRate: 0.05, betaLow: 0.01, betaMid: 0.03,
     betaHigh: 0.07, floor: 0, cap: 0.005, lagMonths: 3, elasticity: -1.1, volumeMin: 0.86, volumeMax: 1.07,
     volumeLagMonths: 2, monthlyRunoffRate: 0.012, volumeDriverFactorId: "competitor-rate", volumeDirection: "positive",
@@ -96,7 +97,7 @@ export const products: StudioProduct[] = [
   {
     id: "retail-savings", shortName: "Savings", name: "Retail interest-bearing savings",
     segment: "Retail", productType: "Savings deposit", side: "liability", balance: 2_800_000_000,
-    baseClientRate: 0.038, referenceRateId: "policy-rate", rateType: "administered", pricingMechanic: "full-client-rate",
+    baseClientRate: 0.038, referenceRateId: "policy-rate", rateType: "administered", pricingMechanic: "full-client-rate", pricingScope: "whole-book",
     priceSetter: "bank", lowerInflectionRate: 0.025, upperInflectionRate: 0.05, betaLow: 0.22, betaMid: 0.55,
     betaHigh: 0.78, floor: 0.001, cap: 0.065, lagMonths: 2, elasticity: 2.4, volumeMin: 0.85, volumeMax: 1.18,
     volumeLagMonths: 2, monthlyRunoffRate: 0, volumeDriverFactorId: "competitor-rate", volumeDirection: "positive",
@@ -108,7 +109,7 @@ export const products: StudioProduct[] = [
   {
     id: "retail-term", shortName: "Term deposits", name: "Retail term deposits",
     segment: "Retail", productType: "Term deposit", side: "liability", balance: 1_600_000_000,
-    baseClientRate: 0.0475, referenceRateId: "competitor-rate", rateType: "fixed", pricingMechanic: "ftp-plus-margin",
+    baseClientRate: 0.0475, referenceRateId: "competitor-rate", rateType: "fixed", pricingMechanic: "ftp-plus-margin", pricingScope: "new-and-renewal",
     priceSetter: "market", lowerInflectionRate: 0.03, upperInflectionRate: 0.05, betaLow: 0.6, betaMid: 0.86,
     betaHigh: 0.97, floor: 0.005, cap: 0.075, lagMonths: 3, elasticity: 3.1, volumeMin: 0.78, volumeMax: 1.25,
     volumeLagMonths: 1, monthlyRunoffRate: 0.0238, volumeDriverFactorId: "competitor-rate", volumeDirection: "positive",
@@ -120,7 +121,7 @@ export const products: StudioProduct[] = [
   {
     id: "mortgages-fixed", shortName: "Mortgages", name: "Fixed-rate residential mortgages",
     segment: "Consumer", productType: "Residential mortgage", side: "asset", balance: 4_400_000_000,
-    baseClientRate: 0.0525, referenceRateId: "mortgage-rate", rateType: "fixed", pricingMechanic: "ftp-plus-margin",
+    baseClientRate: 0.0525, referenceRateId: "mortgage-rate", rateType: "fixed", pricingMechanic: "ftp-plus-margin", pricingScope: "new-production-only",
     priceSetter: "contract", lowerInflectionRate: 0.035, upperInflectionRate: 0.06, betaLow: 0, betaMid: 0,
     betaHigh: 0, floor: 0.0525, cap: 0.0525, lagMonths: 0, elasticity: -1.8, volumeMin: 0.82, volumeMax: 1.03,
     volumeLagMonths: 2, monthlyRunoffRate: 0.0055, volumeDriverFactorId: "prepayment-index", volumeDirection: "negative",
@@ -132,7 +133,7 @@ export const products: StudioProduct[] = [
   {
     id: "heloc-floating", shortName: "HELOC", name: "Floating-rate home-equity lines",
     segment: "Consumer", productType: "Home-equity line", side: "asset", balance: 1_350_000_000,
-    baseClientRate: 0.0875, referenceRateId: "prime-rate", rateType: "floating", pricingMechanic: "ftp-plus-margin",
+    baseClientRate: 0.0875, referenceRateId: "prime-rate", rateType: "floating", pricingMechanic: "ftp-plus-margin", pricingScope: "whole-book",
     priceSetter: "contract", lowerInflectionRate: 0.03, upperInflectionRate: 0.08, betaLow: 1, betaMid: 1,
     betaHigh: 1, floor: 0.035, cap: 0.18, lagMonths: 0, elasticity: -0.7, volumeMin: 0.9, volumeMax: 1.1,
     volumeLagMonths: 1, monthlyRunoffRate: 0.01, volumeDriverFactorId: "prime-rate", volumeDirection: "negative",
@@ -144,7 +145,7 @@ export const products: StudioProduct[] = [
   {
     id: "commercial-ci", shortName: "C&I loans", name: "Floating-rate commercial and industrial loans",
     segment: "Commercial", productType: "C&I loan", side: "asset", balance: 3_100_000_000,
-    baseClientRate: 0.0765, referenceRateId: "sofr", rateType: "floating", pricingMechanic: "ftp-plus-margin",
+    baseClientRate: 0.0765, referenceRateId: "sofr", rateType: "floating", pricingMechanic: "ftp-plus-margin", pricingScope: "whole-book",
     priceSetter: "contract", lowerInflectionRate: 0.02, upperInflectionRate: 0.06, betaLow: 0.96, betaMid: 1,
     betaHigh: 1, floor: 0.025, cap: 0.2, lagMonths: 0, elasticity: -0.45, volumeMin: 0.88, volumeMax: 1.08,
     volumeLagMonths: 2, monthlyRunoffRate: 0.007, volumeDriverFactorId: "sofr", volumeDirection: "negative",

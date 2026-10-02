@@ -32,11 +32,14 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] Assumptions support provenance, evidence, confidence, owner, status, comments, and versions.
 - [x] Accept/edit/reject/unknown decisions create audit events; approved values are never overwritten.
 - [x] Guided savings interview asks one focused question at a time and can resume.
+- [x] Capture exposes the five-phase pricing and volume decision framework in an expanded conversation workspace.
 - [x] Proposed assumptions appear beside evidence with complete human controls.
 - [x] Missing fields, contradictions, confidence gaps, and follow-up questions remain visible.
 - [x] TXT/MD/CSV/DOCX/PDF upload enforces server-side size, MIME, safe name, and no external fetch.
 - [x] Product/driver/status/confidence/owner/source filters and evidence/history drawers work.
 - [x] Rate/volume curves, decomposition, dependency/confidence, and completeness views use real state.
+- [x] Product-specific pricing scope, mortgage new-production pricing, deposit volume slope, and calculation dependencies are explicit.
+- [x] Scenario Copilot can challenge the selected product logic without applying or calculating assumptions.
 
 ## 4. AI services
 
@@ -63,6 +66,7 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] Result narrative contains only supplied calculated values and distinguishes interpretation/limitations.
 - [x] Command Center leads with three executive messages; Outcomes leads with decision, drivers, traceability, and confirmed factor movements.
 - [x] Guided presentation mode provides an explicit six-step story without removing Scenario Copilot.
+- [x] Deterministic optimizer ranks same-side balance reallocations across selected scenarios without mutating the governed book.
 
 ## 6. Backtest, reporting, and exports
 
@@ -81,6 +85,7 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] Unit: bounded volume response and migration conservation.
 - [x] Unit: asset/liability sign, NII reconciliation, and attribution reconciliation.
 - [x] Unit: snapshot reproducibility.
+- [x] Unit: optimizer conservation, immutability, scenario coverage, and non-worse target score.
 - [x] Unit: all AI schemas, evidence requirements, malformed retry, and provider parity.
 - [x] Integration: assumption approval/versioning.
 - [x] Integration: scenario creation/run and immutable historical run.
@@ -89,6 +94,7 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] Playwright: scenario-to-outcomes and assumption-edit rerun.
 - [x] Playwright: backtest follow-up and setup without API key.
 - [x] Playwright: guided presentation and grounded, persistent Scenario Copilot.
+- [x] Playwright: feedback decision framework, product logic, Copilot challenge, and multi-scenario optimizer.
 - [x] `pnpm lint` passes.
 - [x] `pnpm typecheck` passes.
 - [x] `pnpm test` passes with no network/live key.
@@ -109,6 +115,8 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] `artifacts/screenshots/06-backtest-lab.png`
 - [x] `artifacts/screenshots/07-executive-brief.png`
 - [x] `artifacts/screenshots/08-scenario-copilot.png`
+- [x] `artifacts/screenshots/09-hypothesis-product-logic.png`
+- [x] `artifacts/screenshots/10-balance-sheet-optimizer.png`
 - [x] README commands/configuration and final handoff reflect only observed results.
 - [x] Domain-review items and remaining limitations are explicitly listed.
 
@@ -123,3 +131,9 @@ Check an item only after it is implemented and observed. A checked implementatio
 - Eight screenshots, including the contextual Scenario Copilot drawer, were regenerated from populated state at 1440 × 900 and visually inspected.
 - Workspace and generated client-bundle scans found no live-key-shaped values.
 - The final handoff reset the SQLite database to the repeatable synthetic seed.
+
+## Observed feedback release evidence — 2026-10-02
+
+- `corepack pnpm db:reset` followed by `corepack pnpm test:e2e` passed 13/13 Chromium journeys in 3.7 minutes.
+- `corepack pnpm test` passed 114/114 Vitest tests across nine files; lint, strict TypeScript, and the optimized production build passed.
+- Ten populated screenshots were regenerated at 1440 × 900; the Capture, product-logic, and optimizer screens were visually inspected.

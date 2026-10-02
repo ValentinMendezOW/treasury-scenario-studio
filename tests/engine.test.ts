@@ -28,7 +28,7 @@ import {
   runScenario,
   sumMoney,
 } from "../src/lib/engine";
-import { buildSnapshot, calculateStudioRun, scenarioVariantFromName, severeComparisonFromRun } from "../src/lib/studio-model";
+import { buildSnapshot, calculateStudioRun, optimizeBalanceSheet, scenarioVariantFromName, severeComparisonFromRun } from "../src/lib/studio-model";
 
 const curve = {
   lowerInflectionRate: 0.02,
@@ -345,6 +345,27 @@ describe("studio model inputs and run metadata", () => {
 });
 
 describe("seeded scenario behavior", () => {
+  it("optimizes a constrained same-side balance shift across multiple scenarios without mutating the snapshot", () => {
+    const snapshot = buildSnapshot();
+    const balancesBefore = snapshot.products.map((product) => product.currentBalance);
+    const result = optimizeBalanceSheet({
+      snapshot,
+      scenarioIds: ["rapid-easing", "higher-for-longer", "deposit-pressure"],
+      target: "worst-case-annual-nii",
+      reallocationShare: 0.05,
+    });
+
+    expect(result.scenarioResults).toHaveLength(3);
+    expect(result.optimizedScore).toBeGreaterThanOrEqual(result.baselineScore);
+    expect(snapshot.products.map((product) => product.currentBalance)).toEqual(balancesBefore);
+    if (result.fromProductId && result.toProductId) {
+      const from = snapshot.products.find((product) => product.id === result.fromProductId);
+      const to = snapshot.products.find((product) => product.id === result.toProductId);
+      expect(from?.assetLiabilityType).toBe(to?.assetLiabilityType);
+      expect(result.transferAmount).toBeGreaterThan(0);
+    }
+  });
+
   it("uses the prepayment-index path for mortgage runoff and non-zero floating-loan volume signals", () => {
     const rapid = calculateStudioRun("rapid-easing", "central", {}, 1);
     const flatPrepayment = calculateStudioRun("rapid-easing", "central", {}, {

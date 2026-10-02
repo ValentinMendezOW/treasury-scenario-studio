@@ -16,6 +16,7 @@
 | Evidence | TXT, Markdown, CSV, DOCX, and text-based PDF within configured size/MIME limits; no OCR. |
 | Financial scope | Interest-rate and NII sensitivity only. Liquidity and CCAR are future extensions. |
 | Behavior | Piecewise rate pass-through, smoothed lag, bounded S-shaped volume response, and simplified migration/runoff. |
+| Pricing scope | Whole-book, new-and-renewal, or new-production-only application is disclosed by product; mortgage existing-book coupons remain separate from the displayed new-production offer curve. |
 | Governance | Human confirmation is required for material assumptions, ambiguity defaults, and calibration changes. |
 
 ### Engine-active assumption boundary
@@ -37,6 +38,7 @@ Reference-rate and price-setter proposals captured from interviews are informati
 - Backtests use synthetic observations and do not demonstrate predictive performance on real portfolios.
 - Sensitivity rankings depend on selected perturbations and do not represent a probability distribution or stress-test severity calibration.
 - Only the four parameters named above are editable through the governed calculation path; the remaining fixed synthetic configuration is visible for review but is not yet fully parameter-governed.
+- The optimizer evaluates one same-side reallocation at a time against seeded central paths. It does not optimize liquidity, capital, funding capacity, credit risk, customer behavior, regulatory ratios, or execution feasibility, and it never applies a recommendation.
 
 ## AI limitations
 

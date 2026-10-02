@@ -53,6 +53,16 @@ Ct = Ct−1 + (Tt − Ct−1) / k                     when k > 0
 
 The same rule may be applied to target balance for `adjustmentLagMonths`. This is a smoothing convention, not a literal contractual schedule. Tests cover zero lag, convergence, changing targets, caps/floors, and both shock directions.
 
+## Product pricing application scope
+
+The Hypothesis Book distinguishes where a pricing relationship applies:
+
+- **Whole book:** the reviewed pricing relationship applies to the modeled outstanding balance.
+- **New and renewed balances:** term-deposit pricing applies as balances mature or renew; weighted maturity and repricing lag proxy how the offer enters the book.
+- **New production only:** the mortgage offer curve follows the 30-year mortgage reference plus margin, while the existing-book coupon remains fixed in current-book NII. New-production flows are not mixed into the outstanding mortgage balance until a governed production-flow assumption is added.
+
+The scope label is a control, not permission to apply a new-production curve to an existing contractual balance.
+
 ## Bounded volume response
 
 Let the pricing gap be `g = offeredClientRate − competitorRate`, direction `d ∈ {−1, +1}`, and elasticity `e ≥ 0`. Calculate:
@@ -110,6 +120,10 @@ Therefore `B + price + volume + interaction = S`. The bridge is calculated at th
 
 A scenario run uses identical product identities, horizon, opening balances, and assumption snapshot for baseline and scenario calculations; only confirmed scenario factor paths differ. Comparison views must compare compatible run definitions and disclose if engine or snapshot versions differ.
 
+## Balance-sheet optimizer
+
+The Scenario Studio optimizer performs a bounded deterministic search. For each eligible ordered pair on the same side of the balance sheet, it shifts the selected share of the source balance to the destination, preserves total asset or liability balances, reruns every selected seeded scenario through the same engine, and ranks the proposal by either average annual NII or worst-case annual NII. It evaluates one reallocation at a time and never persists or applies the result. The output remains a synthetic proposal requiring human review.
+
 ## Backtesting
 
 Historical replay supplies observed reference/competitor paths and the assumption version effective for the test period to the same rate and volume functions. For observations `yt` and predictions `ŷt`:
@@ -144,3 +158,4 @@ Re-rendering a historical run reads stored results and snapshot identity. Recalc
 - Attribution bridge equality.
 - Same inputs plus engine version produce the same outputs.
 - A saved run remains unchanged after assumption edits.
+- Optimizer proposals preserve same-side total balances, cover every selected scenario, and do not mutate the governed snapshot.

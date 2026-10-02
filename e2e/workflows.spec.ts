@@ -708,3 +708,45 @@ test("scenario exports are auditable and the executive brief is ready for browse
   const pdf = await page.pdf({ format: "Letter", printBackground: true });
   expect(pdf.byteLength).toBeGreaterThan(10_000);
 });
+
+test("feedback workflow exposes product logic and a deterministic multi-scenario optimizer", async ({ page }) => {
+  await gotoHydrated(page, "/capture");
+  const guide = page.getByRole("list", { name: "Interview decision framework" });
+  await expect(guide.getByRole("listitem")).toHaveCount(5);
+  const widths = await page.locator(".split-pane > *").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().width));
+  expect(widths[0]).toBeGreaterThan(500);
+  expect(widths[0]).toBeGreaterThan(widths[1]);
+
+  await gotoHydrated(page, "/hypotheses");
+  await page.getByLabel("Filter by product").selectOption("mortgages-fixed");
+  await expect(page.getByRole("region", { name: "Mortgages modeling scope" }).getByText("New production only", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Mortgages · New-production pricing curve" })).toBeVisible();
+  await expect(page.getByText(/Existing-book NII continues to use the fixed contractual coupon/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Calculation dependency chain" })).toBeVisible();
+  await page.getByRole("region", { name: "Mortgages modeling scope" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(process.cwd(), "artifacts", "screenshots", "09-hypothesis-product-logic.png"), animations: "disabled" });
+
+  await page.getByLabel("Filter by product").selectOption("retail-nib-dda");
+  const volumeCard = page.locator(".card").filter({ hasText: "Market-rate premium over the client rate" }).first();
+  const curvePath = await volumeCard.locator('path[stroke="#138a78"]').getAttribute("d");
+  const coordinates = [...(curvePath ?? "").matchAll(/[ML]([\d.]+),([\d.]+)/g)].map((match) => Number(match[2]));
+  expect(coordinates.at(-1)).toBeGreaterThan(coordinates[0] ?? 0);
+  await page.getByRole("button", { name: "Ask Copilot to challenge this logic" }).click();
+  const copilot = page.getByTestId("scenario-copilot-panel");
+  await expect(copilot).toBeVisible();
+  await expect(copilot.getByLabel("Ask Scenario Copilot")).toHaveValue(/Challenge the pricing scope/);
+  await copilot.getByRole("button", { name: "Close Scenario Copilot" }).click();
+
+  await gotoHydrated(page, "/scenarios");
+  await page.getByTestId("optimizer-tab").click();
+  const optimizer = page.getByTestId("balance-sheet-optimizer");
+  await expect(optimizer.getByText("Scenarios (3 selected)")).toBeVisible();
+  await optimizer.getByRole("button", { name: "Evaluate constrained shifts" }).click();
+  await expect(optimizer.getByText("Recommended constrained action")).toBeVisible();
+  await expect(optimizer.getByText("Proposal only")).toBeVisible();
+  await expect(optimizer.getByRole("row")).toHaveCount(4);
+  const toast = page.locator(".toast");
+  if (await toast.isVisible()) await expect(toast).toBeHidden({ timeout: 5_000 });
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "auto" }));
+  await page.screenshot({ path: join(process.cwd(), "artifacts", "screenshots", "10-balance-sheet-optimizer.png"), animations: "disabled" });
+});

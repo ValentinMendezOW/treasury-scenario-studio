@@ -1,18 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bot, Check, ChevronRight, CircleAlert, GitCompareArrows, Lock,
-  Play, Save, SlidersHorizontal, Sparkles, Unlock,
+  Play, Save, Scale, SlidersHorizontal, Sparkles, Unlock,
 } from "lucide-react";
 import { FactorPathChart, Sparkline } from "@/components/visualizations";
 import { CardHeader, ConfidenceRing, PageHeader, StatusChip } from "@/components/primitives";
 import { useStudio } from "@/components/studio-provider";
-import { formatRate } from "@/lib/format";
-import { riskFactors, scenarios } from "@/lib/seeds";
-import { buildFactorPaths } from "@/lib/studio-model";
+import { formatMoney, formatRate } from "@/lib/format";
+import { products, riskFactors, scenarios } from "@/lib/seeds";
+import { buildFactorPaths, buildSnapshot, optimizeBalanceSheet, type BalanceOptimizationResult, type OptimizationTarget, type ProductParameterOverrides } from "@/lib/studio-model";
 import { factorPathProvenance } from "@/lib/scenario-provenance";
 
 const factorColors: Record<string, string> = {
@@ -30,7 +30,7 @@ const normalizedFactorId = (id: string) => ({
 export default function ScenarioStudioPage() {
   const router = useRouter();
   const {
-    scenarioId, setScenarioId, scenarioNarrative, setScenarioNarrative, scenarioInterpreted,
+    assumptions, scenarioId, setScenarioId, scenarioNarrative, setScenarioNarrative, scenarioInterpreted,
     interpretScenario, saveScenarioDraft, ambiguitiesAccepted, acceptAmbiguities, variant, setVariant,
     savedScenarioDrafts, activeScenarioDraftId, loadScenarioDraft,
     factorOverrides, factorPathEdits, setFactorPath, horizon, setHorizon, runCurrentScenario, notify,
@@ -43,6 +43,11 @@ export default function ScenarioStudioPage() {
   const [clarificationOpen, setClarificationOpen] = useState(false);
   const [clarificationMonths, setClarificationMonths] = useState("3");
   const [clarificationEndpoints, setClarificationEndpoints] = useState<Record<string, string>>({});
+  const [workspace, setWorkspace] = useState<"builder" | "optimizer">("builder");
+  const [optimizerScenarioIds, setOptimizerScenarioIds] = useState<string[]>(scenarios.map((item) => item.id));
+  const [optimizationTarget, setOptimizationTarget] = useState<OptimizationTarget>("worst-case-annual-nii");
+  const [reallocationShare, setReallocationShare] = useState(0.05);
+  const [optimizationResult, setOptimizationResult] = useState<BalanceOptimizationResult | null>(null);
   const scenario = scenarios.find((item) => item.id === scenarioId) ?? scenarios[0];
   const persistenceUnsafe = persistenceStatus === "saving" || persistenceStatus === "error";
   const calculationBlockers = calculationAssumptionIssues.filter((item) => item.status === "unknown" || item.status === "rejected");
@@ -60,6 +65,16 @@ export default function ScenarioStudioPage() {
     return grouped;
   })();
   const rateSeries = Object.entries(paths).filter(([id]) => riskFactors.find((factor) => factor.id === id)?.unit === "%").map(([id, values]) => ({ id, label: riskFactors.find((factor) => factor.id === id)?.name ?? id, color: factorColors[id] ?? "#607080", points: values.map((value, index) => ({ period: index + 1, value })) }));
+  const optimizerOverrides = useMemo<ProductParameterOverrides>(() => Object.fromEntries(products.map((product) => {
+    const fieldValue = (field: string, fallback: number) => assumptions.find((item) => item.productId === product.id && item.field === field)?.value ?? fallback;
+    return [product.id, {
+      betaMid: fieldValue("Middle beta", product.betaMid),
+      repricingLagMonths: fieldValue("Repricing lag", product.lagMonths),
+      rateFloor: fieldValue("Rate floor", product.floor),
+      volumeElasticity: fieldValue("Volume elasticity", product.elasticity),
+    }];
+  })), [assumptions]);
+  const optimizerSnapshot = useMemo(() => buildSnapshot({}, undefined, optimizerOverrides), [optimizerOverrides]);
 
   function updateEndPoint(factorId: string, rawValue: string) {
     const end = Number(rawValue) / 100;
@@ -119,15 +134,37 @@ export default function ScenarioStudioPage() {
       .at(-1)?.value ?? .0525;
   }
 
+  function toggleOptimizationScenario(id: string) {
+    setOptimizerScenarioIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+    setOptimizationResult(null);
+  }
+
+  function runOptimizer() {
+    const result = optimizeBalanceSheet({
+      snapshot: optimizerSnapshot,
+      scenarioIds: optimizerScenarioIds,
+      target: optimizationTarget,
+      reallocationShare,
+    });
+    setOptimizationResult(result);
+    notify(`Optimizer evaluated ${optimizerScenarioIds.length} scenarios without changing the governed balance sheet.`);
+  }
+
   return (
     <div className="page" data-testid="scenario-studio">
       <PageHeader
         eyebrow="03 · Scenario Studio"
-        title="Translate narrative into explicit factor paths"
-        subtitle="The Scenario Translator separates interpretation from calculation. Review each model-inferred path, resolve material ambiguity, and only then run the deterministic engine."
-        actions={<><button className="btn btn-ghost" onClick={() => { void saveDraft(); }} disabled={persistenceUnsafe}><Save aria-hidden="true" />{savedAt ? `Saved ${savedAt}` : "Save draft"}</button><button className="btn btn-rose" onClick={() => { void run(); }} disabled={!scenarioInterpreted || !ambiguitiesAccepted || !calculationAssumptionsConfirmed || aiBusy === "scenario" || persistenceUnsafe} data-testid="run-scenario"><Play aria-hidden="true" />Run scenario</button></>}
+        title={workspace === "builder" ? "Translate narrative into explicit factor paths" : "Optimize the balance sheet across scenarios"}
+        subtitle={workspace === "builder" ? "The Scenario Translator separates interpretation from calculation. Review each model-inferred path, resolve material ambiguity, and only then run the deterministic engine." : "Compare constrained, same-side reallocations across multiple scenarios. The deterministic engine ranks proposals; it never changes the governed book."}
+        actions={workspace === "builder" ? <><button className="btn btn-ghost" onClick={() => { void saveDraft(); }} disabled={persistenceUnsafe}><Save aria-hidden="true" />{savedAt ? `Saved ${savedAt}` : "Save draft"}</button><button className="btn btn-rose" onClick={() => { void run(); }} disabled={!scenarioInterpreted || !ambiguitiesAccepted || !calculationAssumptionsConfirmed || aiBusy === "scenario" || persistenceUnsafe} data-testid="run-scenario"><Play aria-hidden="true" />Run scenario</button></> : <button className="btn btn-primary" onClick={runOptimizer} disabled={optimizerScenarioIds.length < 2 || calculationBlockers.length > 0} data-testid="run-optimizer"><Scale aria-hidden="true" />Run optimizer</button>}
       />
 
+      <div className="workspace-tabs" role="tablist" aria-label="Scenario Studio workspace">
+        <button role="tab" aria-selected={workspace === "builder"} className={workspace === "builder" ? "active" : ""} onClick={() => setWorkspace("builder")}>Scenario builder</button>
+        <button role="tab" aria-selected={workspace === "optimizer"} className={workspace === "optimizer" ? "active" : ""} onClick={() => setWorkspace("optimizer")} data-testid="optimizer-tab">Balance-sheet optimizer</button>
+      </div>
+
+      {workspace === "builder" && <>
       <section className="card" style={{ borderTop: "3px solid var(--rose)", marginBottom: 16 }}>
         <CardHeader title="Executive scenario narrative" caption="Plain language stays visible beside every inferred numerical path." action={<span className="chip chip-mock">{aiMode === "openai" ? "OpenAI" : "Deterministic demo"} translator</span>} />
         <div className="card-body">
@@ -215,6 +252,31 @@ export default function ScenarioStudioPage() {
         </section>
       </>}
       {!scenarioInterpreted && <div className="card empty-state"><Sparkles /><h2 className="section-title">{aiBusy === "scenario" ? "Interpreting the scenario…" : "Interpret the narrative to continue"}</h2><p>The translator will propose reviewable factor paths and material clarifying questions.</p>{aiBusy !== "scenario" && <button className="btn btn-primary" onClick={interpretScenario}>Create interpretation <ChevronRight /></button>}</div>}
+      </>}
+
+      {workspace === "optimizer" && <section className="grid grid-3" data-testid="balance-sheet-optimizer">
+        <div className="card">
+          <CardHeader title="Optimization constraints" caption="One transparent reallocation at a time; asset and liability totals remain separately conserved." action={<span className="chip chip-live">Deterministic search</span>} />
+          <div className="card-body stack" style={{ gap: 15 }}>
+            <fieldset className="optimizer-scenarios"><legend>Scenarios ({optimizerScenarioIds.length} selected)</legend>{scenarios.map((item) => <label key={item.id}><input type="checkbox" checked={optimizerScenarioIds.includes(item.id)} onChange={() => toggleOptimizationScenario(item.id)} /><span><strong>{item.name}</strong><small>{item.summary}</small></span></label>)}</fieldset>
+            {optimizerScenarioIds.length < 2 && <div className="callout warn" role="alert">Select at least two scenarios to optimize across a range of conditions.</div>}
+            <label className="field"><span>Target metric</span><select className="select" value={optimizationTarget} onChange={(event) => { setOptimizationTarget(event.target.value as OptimizationTarget); setOptimizationResult(null); }}><option value="worst-case-annual-nii">Maximize worst-case annual NII</option><option value="average-annual-nii">Maximize average annual NII</option></select></label>
+            <label className="field"><span>Maximum one-step shift</span><select className="select" value={reallocationShare} onChange={(event) => { setReallocationShare(Number(event.target.value)); setOptimizationResult(null); }}><option value={0.05}>5% of source balance</option><option value={0.1}>10% of source balance</option><option value={0.15}>15% of source balance</option></select></label>
+            {calculationBlockers.length > 0 && <div className="callout warn"><strong>Optimizer blocked.</strong><br />Resolve unknown or rejected engine-active assumptions in the <Link href="/hypotheses">Hypothesis Book</Link>.</div>}
+            <button className="btn btn-primary" onClick={runOptimizer} disabled={optimizerScenarioIds.length < 2 || calculationBlockers.length > 0}><Scale aria-hidden="true" />Evaluate constrained shifts</button>
+            <p className="helper">The optimizer evaluates the current reviewed snapshot with the seeded central factor paths. It does not persist or apply a balance change.</p>
+          </div>
+        </div>
+        <div className="card span-2">
+          <CardHeader title="Optimization proposal" caption="Ranked from deterministic engine results across the selected scenarios; human review remains mandatory." action={optimizationResult ? <span className="chip chip-follow-up">Proposal only</span> : undefined} />
+          {!optimizationResult ? <div className="empty-state"><Scale /><h2 className="section-title">Ready to evaluate {optimizerScenarioIds.length} scenarios</h2><p>Choose the target and shift limit, then run the optimizer to compare all eligible same-side product pairs.</p></div> : <div className="card-body">
+            <div className="optimizer-recommendation"><div><div className="kpi-label">Recommended constrained action</div><h2>{optimizationResult.fromProductId && optimizationResult.toProductId ? <>Shift {formatMoney(optimizationResult.transferAmount)} from {products.find((item) => item.id === optimizationResult.fromProductId)?.shortName} to {products.find((item) => item.id === optimizationResult.toProductId)?.shortName}</> : "Keep the current allocation"}</h2><p>{optimizationResult.fromProductId ? "This is the highest-ranked one-step shift under the selected target and scenarios." : "No permitted one-step reallocation improved the selected target."}</p></div><div className="optimizer-uplift"><span>Target improvement</span><strong>{formatMoney(optimizationResult.optimizedScore - optimizationResult.baselineScore)}</strong></div></div>
+            <div className="grid grid-3" style={{ margin: "18px 0" }}><div className="callout"><strong>Current score</strong><br />{formatMoney(optimizationResult.baselineScore)}</div><div className="callout success"><strong>Optimized score</strong><br />{formatMoney(optimizationResult.optimizedScore)}</div><div className="callout"><strong>Coverage</strong><br />{optimizationResult.scenarioIds.length} scenarios · central paths</div></div>
+            <div className="table-wrap"><table className="data-table"><thead><tr><th>Scenario</th><th className="num">Current annual NII</th><th className="num">Proposed annual NII</th><th className="num">Change</th></tr></thead><tbody>{optimizationResult.scenarioResults.map((item) => <tr key={item.scenarioId}><td><strong>{item.scenarioName}</strong></td><td className="num">{formatMoney(item.baselineAnnualNii)}</td><td className="num">{formatMoney(item.optimizedAnnualNii)}</td><td className="num"><strong style={{ color: item.improvement >= 0 ? "var(--green)" : "var(--danger)" }}>{formatMoney(item.improvement)}</strong></td></tr>)}</tbody></table></div>
+            <div className="callout warn" style={{ marginTop: 16 }}><strong>Review gate:</strong> this recommendation uses synthetic balances and illustrative constraints. It is not applied to the governed book and is not approved for pricing, liquidity, capital, or regulatory decisions.</div>
+          </div>}
+        </div>
+      </section>}
     </div>
   );
 }

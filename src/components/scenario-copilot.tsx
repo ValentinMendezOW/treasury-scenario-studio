@@ -63,7 +63,7 @@ const quickPrompts: Record<CopilotPage, string[]> = {
   "/hypotheses": [
     "Which material assumptions need review?",
     "Show me the weakest evidence link.",
-    "How is this assumption book governed?",
+    "Challenge this product's pricing and volume logic.",
   ],
   "/scenarios": [
     "Summarize the confirmed factor paths.",
@@ -242,6 +242,39 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
       })),
   ];
 
+  const productLogic: ScenarioCopilotFact[] = [
+    fact({
+      id: `assumption.${selectedProduct.id}.pricing-scope`,
+      kind: "assumption",
+      label: `${selectedProduct.shortName} pricing scope`,
+      statement: selectedProduct.pricingScope === "new-production-only"
+        ? "Pricing assumptions apply to new production only; the existing contractual book retains its recorded coupon."
+        : selectedProduct.pricingScope === "new-and-renewal"
+          ? "Pricing assumptions apply to new and renewed balances; weighted maturity and lag govern how they enter the modeled book."
+          : "Pricing assumptions apply to the modeled outstanding book.",
+      source: selectedProduct.provenance,
+      href: "/hypotheses",
+    }),
+    fact({
+      id: `assumption.${selectedProduct.id}.rate-logic`,
+      kind: "assumption",
+      label: `${selectedProduct.shortName} rate relationship`,
+      statement: selectedProduct.competitorRelationship,
+      source: selectedProduct.source,
+      href: "/hypotheses",
+    }),
+    fact({
+      id: `assumption.${selectedProduct.id}.volume-logic`,
+      kind: "assumption",
+      label: `${selectedProduct.shortName} volume relationship`,
+      statement: selectedProduct.side === "liability"
+        ? `The balance response declines as the ${selectedProduct.volumeDriverFactorId} premium over the client rate widens; the response is bounded and lagged.`
+        : `The balance response is ${selectedProduct.volumeDirection} to the absolute move in ${selectedProduct.volumeDriverFactorId}; the response is bounded and lagged.`,
+      source: selectedProduct.provenance,
+      href: "/hypotheses",
+    }),
+  ];
+
   const resultFacts: ScenarioCopilotFact[] = [
     fact({
       id: "result.nii-change",
@@ -313,7 +346,7 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
       }),
       ...governance,
     ],
-    "/hypotheses": governance,
+    "/hypotheses": [...productLogic, ...governance],
     "/scenarios": [
       fact({
         id: "scenario.narrative",
@@ -451,6 +484,17 @@ export function ScenarioCopilot({ className, defaultOpen = false }: ScenarioCopi
   const launcherRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const openWithPrompt = (event: Event) => {
+      const prompt = (event as CustomEvent<{ prompt?: string }>).detail?.prompt;
+      setOpen(true);
+      if (prompt) setDraft(clean(prompt, 1_200));
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    };
+    window.addEventListener("treasury:open-copilot", openWithPrompt);
+    return () => window.removeEventListener("treasury:open-copilot", openWithPrompt);
+  }, []);
 
   useEffect(() => {
     if (!open) return;

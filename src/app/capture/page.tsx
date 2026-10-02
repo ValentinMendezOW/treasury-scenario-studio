@@ -33,6 +33,14 @@ const quickReplies = [
   ["Deposit Pricing", "Treasury", "ALCO or delegated committee"],
 ];
 
+const interviewPhases = [
+  { label: "Sensitivity screen", detail: "Price and volume", lastQuestion: 2 },
+  { label: "Pricing mechanics", detail: "Reference, setter, component", lastQuestion: 8 },
+  { label: "Response curve", detail: "Inflections, beta, lag", lastQuestion: 11 },
+  { label: "Volume behavior", detail: "Elasticity and migration", lastQuestion: 13 },
+  { label: "Evidence and owner", detail: "Basis, confidence, approval", lastQuestion: 17 },
+];
+
 const answerSchema = z.object({ answer: z.string().trim().min(1, "Enter a response").max(2_000, "Keep the response below 2,000 characters") });
 type AnswerForm = z.infer<typeof answerSchema>;
 
@@ -53,6 +61,7 @@ export default function CapturePage() {
   const governedActionsLocked = persistenceStatus === "saving" || persistenceStatus === "error" || aiBusy === "interview";
   const interviewInputLocked = governedActionsLocked || interviewComplete;
   const evidencedAssumptions = captured.filter((item) => item.evidence.trim() && item.status !== "unknown" && item.status !== "rejected").length;
+  const currentPhase = interviewPhases.findIndex((phase) => interviewStep < phase.lastQuestion);
   const resumeState = persistenceStatus === "saving" ? "Saving…" : persistenceStatus === "error" ? "Save failed" : persistenceStatus === "saved" ? "Saved just now" : "Loaded from local store";
   const transcriptState = persistenceStatus === "saving" ? "transcript saving" : persistenceStatus === "error" ? "transcript has an unsaved turn" : "transcript stored locally";
 
@@ -118,6 +127,9 @@ export default function CapturePage() {
       <div className="split-pane">
         <section className="card chat" aria-label="Guided interview conversation">
           <CardHeader title={`${selectedProduct.shortName} · Product owner interview`} caption={`${aiMode === "openai" ? "OpenAI turn routing" : "Deterministic safety mode"} · response classified before progression · ${transcriptState}`} action={<StatusChip status={interviewComplete ? "approved" : "draft"} />} />
+          <ol className="interview-guide" aria-label="Interview decision framework">
+            {interviewPhases.map((phase, index) => <li className={interviewComplete || index < currentPhase ? "complete" : index === currentPhase ? "active" : ""} key={phase.label} aria-current={!interviewComplete && index === currentPhase ? "step" : undefined}><span>{interviewComplete || index < currentPhase ? <Check size={12} /> : index + 1}</span><div><strong>{phase.label}</strong><small>{phase.detail}</small></div></li>)}
+          </ol>
           <div className="chat-messages" aria-live="polite">
             {interviewMessages.map((message) => <div className={`message ${message.role}`} key={message.id}><div className="message-avatar">{message.role === "assistant" ? "AI" : "ER"}</div><div><div className="message-bubble">{message.content}</div>{message.evidenceRef && <div className="helper" style={{ marginTop: 4 }}>{message.evidenceRef}</div>}</div></div>)}
           </div>

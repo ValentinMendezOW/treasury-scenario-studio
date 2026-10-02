@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from "react";
 import {
-  Check, ChevronDown, ChevronRight, CircleAlert, Clock3, Download, Filter, GitBranch,
+  Bot, Check, ChevronDown, ChevronRight, CircleAlert, Clock3, Download, Filter, GitBranch,
   History, Network, Search, ShieldCheck, SlidersHorizontal,
 } from "lucide-react";
 import { RateResponseCurve } from "@/components/visualizations";
 import { CardHeader, ConfidenceRing, PageHeader, StatusChip } from "@/components/primitives";
 import { isEngineActiveAssumptionField, useStudio } from "@/components/studio-provider";
-import { buildRateResponseCurve, volumeMultiplierFromSensitivity } from "@/lib/engine";
+import { buildRateResponseCurve, calculateTargetClientRate, volumeMultiplierFromSensitivity } from "@/lib/engine";
 import type { SourceType, VolumeSensitivity } from "@/lib/domain";
 import { downloadFile, formatPercent, formatRate } from "@/lib/format";
 import { products, riskFactors, SYNTHETIC_LABEL } from "@/lib/seeds";
@@ -61,19 +61,54 @@ export default function HypothesisBookPage() {
   const factor = snapshot.riskFactors.find((item) => item.id === selectedProduct.referenceRateId)!;
   const productRows = currentRun.results.filter((row) => row.productId === selectedProduct.id);
   const scenarioPoint = productRows.at(-1);
+  const scenarioReferenceRate = scenarioPoint?.referenceRate ?? factor.baseValue;
   const driverPoint = currentRun.confirmedFactorPaths.filter((path) => path.riskFactorId === selectedRunVolumeSensitivity.driverFactorId).at(-1)?.value
     ?? currentRun.snapshot.riskFactors.find((item) => item.id === selectedRunVolumeSensitivity.driverFactorId)?.baseValue
     ?? 0;
+  const baseDriverPoint = currentRun.snapshot.riskFactors.find((item) => item.id === selectedRunVolumeSensitivity.driverFactorId)?.baseValue ?? 0;
+  const volumeDriver = riskFactors.find((item) => item.id === volumeSensitivity.driverFactorId)!;
   const currentOfferedRate = scenarioPoint?.clientRate ?? domainProduct.baseClientRate;
-  const currentVolumeGap = currentOfferedRate - driverPoint;
-  const dependencyInputs = [...new Set([
+  const engineVolumeSignal = selectedProduct.side === "liability"
+    ? (currentOfferedRate - driverPoint) - (domainProduct.baseClientRate - baseDriverPoint)
+    : driverPoint - baseDriverPoint;
+  const volumeDisplaySignal = selectedProduct.side === "liability" ? -engineVolumeSignal : engineVolumeSignal;
+  const dependencyDrivers = [...new Set([
     riskFactors.find((item) => item.id === selectedProduct.referenceRateId)?.name ?? selectedProduct.referenceRateId,
     sensitivity.competitorFactorId ? (riskFactors.find((item) => item.id === sensitivity.competitorFactorId)?.name ?? sensitivity.competitorFactorId) : null,
     riskFactors.find((item) => item.id === volumeSensitivity.driverFactorId)?.name ?? volumeSensitivity.driverFactorId,
-    sensitivity.lagMonths ? `Rate convergence lag: ${sensitivity.lagMonths} month${sensitivity.lagMonths === 1 ? "" : "s"}` : "Immediate rate convergence",
-    volumeSensitivity.adjustmentLagMonths ? `Balance adjustment lag: ${volumeSensitivity.adjustmentLagMonths} month${volumeSensitivity.adjustmentLagMonths === 1 ? "" : "s"}` : "Immediate balance adjustment",
   ].filter((item): item is string => Boolean(item)))];
-  const curve = buildRateResponseCurve(domainProduct, sensitivity, factor.baseValue, scenarioPoint?.referenceRate ?? factor.baseValue);
+  const newProductionCurve = selectedProduct.pricingScope !== "whole-book";
+  const curveProduct = newProductionCurve ? { ...domainProduct, rateType: "floating" as const } : domainProduct;
+  const curveSensitivity = selectedProduct.id === "mortgages-fixed" ? {
+    ...sensitivity,
+    pricingMechanic: "floating-fixed-margin" as const,
+    fixedMargin: domainProduct.baseClientRate - factor.baseValue,
+    rateFloor: null,
+    rateCap: null,
+  } : sensitivity;
+  const displayedRate = (referenceRate: number) => calculateTargetClientRate({
+    product: curveProduct,
+    sensitivity: curveSensitivity,
+    baseReferenceRate: factor.baseValue,
+    scenarioReferenceRate: referenceRate,
+    competitorRate: curveSensitivity.competitorFactorId ? referenceRate : undefined,
+    baseCompetitorRate: curveSensitivity.competitorFactorId ? factor.baseValue : undefined,
+  });
+  const curve = buildRateResponseCurve(curveProduct, curveSensitivity, factor.baseValue, scenarioReferenceRate);
+  const pricingScopeLabel = selectedProduct.pricingScope === "new-production-only" ? "New production only"
+    : selectedProduct.pricingScope === "new-and-renewal" ? "New and renewed balances"
+      : "Whole book";
+  const pricingScopeDescription = selectedProduct.pricingScope === "new-production-only"
+    ? "Scenario pricing changes new offers; the current contractual book retains its recorded coupon."
+    : selectedProduct.pricingScope === "new-and-renewal"
+      ? "Scenario pricing changes new and renewed balances; weighted maturity and repricing lag roll the relationship through the book."
+      : "The approved pricing rule applies to the modeled outstanding balance.";
+  const rateRuleLabel = selectedProduct.id === "mortgages-fixed"
+    ? "Existing-book coupon stays fixed; new-production offer follows the 30Y mortgage rate plus margin."
+    : selectedProduct.competitorRelationship;
+  const volumeRuleLabel = selectedProduct.side === "liability"
+    ? `Balances decline as the ${volumeDriver.name.toLowerCase()} premium over the client rate widens.`
+    : `Balances respond to the absolute move in ${volumeDriver.name.toLowerCase()} with a ${volumeSensitivity.adjustmentLagMonths}-month lag.`;
   const completeness = Math.round(assumptions.filter((item) => item.status !== "unknown" && item.status !== "rejected").length / assumptions.length * 100);
   const approved = assumptions.filter((item) => item.status === "approved").length;
   const openReviewItems = assumptions.filter((item) => item.status !== "approved");
@@ -97,6 +132,12 @@ export default function HypothesisBookPage() {
       assumptions: filtered,
     }, null, 2), "application/json");
     notify("Review pack prepared for the assigned approvers.");
+  }
+
+  function openCopilotReview() {
+    window.dispatchEvent(new CustomEvent("treasury:open-copilot", { detail: {
+      prompt: `Challenge the pricing scope, rate relationship, and volume relationship for ${selectedProduct.shortName}.`,
+    } }));
   }
 
   return (
@@ -142,14 +183,20 @@ export default function HypothesisBookPage() {
 
       {calculationBlockers.length > 0 && <div className="callout warn" role="alert" style={{ marginTop: 16 }}><CircleAlert aria-hidden="true" size={13} style={{ verticalAlign: "middle", marginRight: 6 }} /><strong>Current working book is not runnable.</strong> Resolve {calculationBlockers.length} unknown or rejected engine-active assumption{calculationBlockers.length === 1 ? "" : "s"}: {calculationBlockers.slice(0, 3).map((item) => `${products.find((product) => product.id === item.productId)?.shortName ?? item.productId} · ${item.field}`).join(", ")}{calculationBlockers.length > 3 ? ", …" : ""}. The charts still show the recorded working-book values for review.</div>}
 
+      <section className="grid grid-3" style={{ marginTop: 16 }} aria-label={`${selectedProduct.shortName} modeling scope`}>
+        <div className="card card-pad"><div className="kpi-label">Pricing application</div><div className="logic-title">{pricingScopeLabel}</div><p className="section-copy">{pricingScopeDescription}</p></div>
+        <div className="card card-pad"><div className="kpi-label">Rate relationship</div><div className="logic-title">{sensitivity.pricingMechanic.replaceAll("-", " ")}</div><p className="section-copy">{rateRuleLabel}</p></div>
+        <div className="card card-pad"><div className="kpi-label">Volume relationship</div><div className="logic-title">{selectedProduct.side === "liability" ? "Market premium → lower balance" : `${volumeDriver.name} → balance path`}</div><p className="section-copy">{volumeRuleLabel}</p><button className="mini-btn" style={{ marginTop: 10 }} onClick={openCopilotReview}><Bot size={12} />Ask Copilot to challenge this logic</button></div>
+      </section>
+
       <section className="grid grid-2" style={{ marginTop: 16 }}>
         <div className="card">
-          <CardHeader title={`${selectedProduct.shortName} · Pass-through curve`} caption="Current working-book beta, lag, and floor drive the curve; the rose point is the immutable selected-run ending marker." action={<span className="chip chip-live">Engine-derived working book</span>} />
-          <div className="card-body"><RateResponseCurve data={curve} lowerInflectionRate={sensitivity.lowerInflectionRate} upperInflectionRate={sensitivity.upperInflectionRate} current={{ referenceRate: factor.baseValue, clientRate: domainProduct.baseClientRate, label: "Working-book base" }} scenario={{ referenceRate: scenarioPoint?.referenceRate ?? factor.baseValue, clientRate: scenarioPoint?.clientRate ?? domainProduct.baseClientRate, label: `${currentRun.run.id} ending marker` }} height={250} /></div>
+          <CardHeader title={`${selectedProduct.shortName} · ${newProductionCurve ? "New-production pricing" : "Pass-through"} curve`} caption={newProductionCurve ? "The offer curve moves with the reference rate; the deterministic current-book NII engine keeps existing contractual coupons separate." : "Current working-book beta, lag, and floor drive the curve; the rose point is the immutable selected-run ending marker."} action={<span className="chip chip-live">Deterministic relationship</span>} />
+          <div className="card-body"><RateResponseCurve data={curve} lowerInflectionRate={curveSensitivity.lowerInflectionRate} upperInflectionRate={curveSensitivity.upperInflectionRate} current={{ referenceRate: factor.baseValue, clientRate: displayedRate(factor.baseValue), label: "Base" }} scenario={{ referenceRate: scenarioReferenceRate, clientRate: displayedRate(scenarioReferenceRate), label: "Selected run" }} height={250} />{selectedProduct.pricingScope === "new-production-only" && <div className="callout" style={{ marginTop: 8 }}><strong>Scope control:</strong> this curve governs new-production pricing only. Existing-book NII continues to use the fixed contractual coupon until a reviewed production-flow assumption is added.</div>}{selectedProduct.pricingScope === "new-and-renewal" && <div className="callout" style={{ marginTop: 8 }}><strong>Scope control:</strong> the offer applies to new and renewed balances; weighted maturity and the reviewed repricing lag proxy how it enters the modeled book.</div>}</div>
         </div>
         <div className="card">
-          <CardHeader title="Volume sensitivity S-curve" caption="Current working-book elasticity drives the response; the rose line marks the immutable selected-run ending gap." />
-          <div className="card-body"><VolumeCurve sensitivity={volumeSensitivity} currentGap={currentVolumeGap} /><div className="legend" style={{ justifyContent: "center" }}><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--teal)" }} /> Working-book engine response</span><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--rose)" }} /> Selected-run marker</span></div></div>
+          <CardHeader title="Volume sensitivity S-curve" caption={selectedProduct.side === "liability" ? "Shown against the market-rate premium over the client rate, so deposit balances slope downward as the product becomes less competitive." : `Shown against the absolute move in ${volumeDriver.name}; the rose line marks the immutable selected-run driver move.`} />
+          <div className="card-body"><VolumeCurve sensitivity={volumeSensitivity} marker={volumeDisplaySignal} driverUnit={volumeDriver.unit} xLabel={selectedProduct.side === "liability" ? "Market-rate premium over client rate" : `${volumeDriver.name} move`} invertSignal={selectedProduct.side === "liability"} /><div className="legend" style={{ justifyContent: "center" }}><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--teal)" }} /> Working-book engine response</span><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--rose)" }} /> Selected-run marker</span></div></div>
         </div>
       </section>
 
@@ -159,8 +206,8 @@ export default function HypothesisBookPage() {
           <div className="card-body"><RateComponentDecomposition productId={selectedProduct.id} referenceLabel={factor.name} referenceRate={factor.baseValue} clientRate={domainProduct.baseClientRate} mechanic={sensitivity.pricingMechanic} sensitiveComponent={sensitivity.sensitiveComponent} /></div>
         </div>
         <div className="card">
-          <CardHeader title="Product / factor dependency map" caption="Exact current working-book calculation inputs, not inferred correlations." action={<Network size={15} color="var(--navy)" />} />
-          <div className="card-body"><DependencyMap productId={selectedProduct.id} inputs={dependencyInputs} /></div>
+          <CardHeader title="Calculation dependency chain" caption="What enters the deterministic engine, which reviewed rules transform it, and which outputs are produced." action={<Network size={15} color="var(--navy)" />} />
+          <div className="card-body"><DependencyMap productId={selectedProduct.id} drivers={dependencyDrivers} rules={[pricingScopeLabel, sensitivity.pricingMechanic.replaceAll("-", " "), sensitivity.lagMonths ? `${sensitivity.lagMonths}-month rate lag` : "Immediate rate response", volumeSensitivity.adjustmentLagMonths ? `${volumeSensitivity.adjustmentLagMonths}-month balance lag` : "Immediate balance response"]} outputs={[selectedProduct.pricingScope === "new-production-only" ? "New-production offer" : selectedProduct.pricingScope === "new-and-renewal" ? "New / renewal offer" : "Client rate", "Balance path", "Monthly NII"]} /></div>
         </div>
         <div className="card">
           <CardHeader title="Confidence heatmap" caption="Products × material assumption families." action={<SlidersHorizontal size={15} color="var(--navy)" />} />
@@ -178,18 +225,20 @@ export default function HypothesisBookPage() {
 
 function FragmentRow({ children }: { children: React.ReactNode }) { return <>{children}</>; }
 
-function VolumeCurve({ sensitivity, currentGap }: { sensitivity: VolumeSensitivity; currentGap: number }) {
+function VolumeCurve({ sensitivity, marker, driverUnit, xLabel, invertSignal }: { sensitivity: VolumeSensitivity; marker: number; driverUnit: string; xLabel: string; invertSignal: boolean }) {
   const min = sensitivity.lowerBoundMultiplier;
   const max = sensitivity.upperBoundMultiplier;
+  const extent = driverUnit === "%" ? 0.03 : Math.max(0.5, Math.abs(marker) * 1.2);
   const points = Array.from({ length: 61 }, (_, index) => {
-    const x = -0.03 + index * .001;
-    const y = volumeMultiplierFromSensitivity(x, 0, sensitivity);
+    const x = -extent + index * (extent * 2 / 60);
+    const y = volumeMultiplierFromSensitivity(invertSignal ? -x : x, 0, sensitivity);
     return { x, y };
   });
-  const xPx = (x: number) => 35 + (x + .03) / .06 * 420;
+  const xPx = (x: number) => 35 + (x + extent) / (extent * 2) * 420;
   const yPx = (y: number) => 160 - (y - min) / (max - min) * 125;
-  const markerGap = Math.max(-.03, Math.min(.03, currentGap));
-  return <figure style={{ margin: 0 }}><svg viewBox="0 0 480 190" style={{ width: "100%", height: 225 }} role="img" aria-label={`Current working-book bounded volume response from ${min} to ${max}; selected-run offered-rate gap ${Math.round(currentGap * 10_000)} basis points`}><line x1="35" y1="160" x2="455" y2="160" stroke="#d8e1e9" /><line x1="35" y1="35" x2="35" y2="160" stroke="#d8e1e9" /><line x1={xPx(markerGap)} y1="35" x2={xPx(markerGap)} y2="160" stroke="#b64e72" strokeDasharray="4 4" /><path d={points.map((point, index) => `${index ? "L" : "M"}${xPx(point.x).toFixed(1)},${yPx(point.y).toFixed(1)}`).join(" ")} fill="none" stroke="#138a78" strokeWidth="3" /><text x="35" y="179" fontSize="8" fill="#607080">−300 bp offered-rate gap</text><text x="371" y="179" fontSize="8" fill="#607080">+300 bp</text><text x="40" y="31" fontSize="8" fill="#607080">{max.toFixed(2)}×</text><text x="40" y="157" fontSize="8" fill="#607080">{min.toFixed(2)}×</text></svg><figcaption className="chart-summary">Current working-book bounded engine function. Selected-run marker: {Math.round(currentGap * 10_000)} bp offered-rate gap; working-book bounds {min.toFixed(2)}×–{max.toFixed(2)}×.</figcaption></figure>;
+  const selectedMarker = Math.max(-extent, Math.min(extent, marker));
+  const formatSignal = (value: number) => driverUnit === "%" ? `${Math.round(value * 10_000)} bp` : `${value >= 0 ? "+" : ""}${value.toFixed(2)} ${driverUnit}`;
+  return <figure style={{ margin: 0 }}><svg viewBox="0 0 480 190" style={{ width: "100%", height: 225 }} role="img" aria-label={`Current working-book bounded volume response from ${min} to ${max}; selected-run ${xLabel.toLowerCase()} ${formatSignal(marker)}`}><line x1="35" y1="160" x2="455" y2="160" stroke="#d8e1e9" /><line x1="35" y1="35" x2="35" y2="160" stroke="#d8e1e9" /><line x1={xPx(selectedMarker)} y1="35" x2={xPx(selectedMarker)} y2="160" stroke="#b64e72" strokeDasharray="4 4" /><path d={points.map((point, index) => `${index ? "L" : "M"}${xPx(point.x).toFixed(1)},${yPx(point.y).toFixed(1)}`).join(" ")} fill="none" stroke="#138a78" strokeWidth="3" /><text x="35" y="179" fontSize="8" fill="#607080">{formatSignal(-extent)}</text><text x="403" y="179" fontSize="8" fill="#607080">{formatSignal(extent)}</text><text x="40" y="31" fontSize="8" fill="#607080">{max.toFixed(2)}×</text><text x="40" y="157" fontSize="8" fill="#607080">{min.toFixed(2)}×</text><text x="245" y="188" textAnchor="middle" fontSize="8" fill="#607080">{xLabel}</text></svg><figcaption className="chart-summary">Current working-book bounded engine function. Selected-run marker: {formatSignal(marker)}; working-book bounds {min.toFixed(2)}×–{max.toFixed(2)}×.</figcaption></figure>;
 }
 
 function RateComponentDecomposition({ productId, referenceLabel, referenceRate, clientRate, mechanic, sensitiveComponent }: { productId: string; referenceLabel: string; referenceRate: number; clientRate: number; mechanic: string; sensitiveComponent: string }) {
@@ -197,8 +246,8 @@ function RateComponentDecomposition({ productId, referenceLabel, referenceRate, 
   return <figure style={{ margin: 0 }}><div style={{ display: "grid", gap: 9 }}><div className="callout"><strong>Reference / FTP · {referenceLabel}</strong><br />{formatRate(referenceRate)}</div><div className="callout"><strong>Commercial margin / residual spread</strong><br />{formatRate(commercialMargin)}</div><div className="callout success"><strong>Client rate</strong><br />{formatRate(clientRate)}</div></div><div className="helper" style={{ marginTop: 10 }}>{formatRate(referenceRate)} {commercialMargin < 0 ? "−" : "+"} {formatRate(Math.abs(commercialMargin))} = {formatRate(clientRate)} · {sensitiveComponent.replaceAll("-", " ")} · {mechanic.replaceAll("-", " ")}</div><figcaption className="chart-summary">Current working-book base decomposition for {productId}: reference or FTP {formatRate(referenceRate)}, residual commercial margin {formatRate(commercialMargin)}, and client rate {formatRate(clientRate)}. The residual is descriptive, not a separately calibrated engine assumption.</figcaption></figure>;
 }
 
-function DependencyMap({ productId, inputs }: { productId: string; inputs: string[] }) {
-  return <div style={{ minHeight: 190, display: "grid", placeItems: "center", position: "relative" }}><div style={{ position: "absolute", inset: 0, display: "grid", gridTemplateColumns: "1fr 1fr", alignItems: "center", gap: 60 }}><div style={{ display: "grid", gap: 8 }}>{inputs.map((input) => <div className="callout" key={input}>{input}</div>)}</div><div style={{ display: "grid", gap: 12 }}><div className="callout success">Client rate</div><div className="callout success">Balance path</div><div className="callout success">Monthly NII</div></div></div><GitBranch size={27} color="var(--navy)" style={{ position: "relative", zIndex: 2, background: "white" }} /><span className="chart-summary">Product {productId} consumes {inputs.join(", ")} to produce client rate, balance, and monthly NII.</span></div>;
+function DependencyMap({ productId, drivers, rules, outputs }: { productId: string; drivers: string[]; rules: string[]; outputs: string[] }) {
+  return <figure style={{ margin: 0 }}><div className="dependency-flow"><div><div className="kpi-label">Scenario drivers</div>{drivers.map((driver) => <div className="dependency-node input" key={driver}>{driver}</div>)}</div><GitBranch className="dependency-arrow" size={22} aria-hidden="true" /><div><div className="kpi-label">Reviewed rules</div>{rules.map((rule) => <div className="dependency-node rule" key={rule}>{rule}</div>)}</div><GitBranch className="dependency-arrow" size={22} aria-hidden="true" /><div><div className="kpi-label">Engine outputs</div>{outputs.map((output) => <div className="dependency-node output" key={output}>{output}</div>)}</div></div><figcaption className="chart-summary">Product {productId} converts {drivers.join(", ")} through {rules.join(", ")} into {outputs.join(", ")}.</figcaption></figure>;
 }
 
 function ConfidenceHeatmap({ assumptions }: { assumptions: Array<{ productId: string; field: string; confidence: number }> }) {
