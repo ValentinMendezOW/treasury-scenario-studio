@@ -947,7 +947,7 @@ export function RateResponseCurve({
             fill={COLORS.rose}
             stroke="#fff"
             strokeWidth={2}
-            label={{ value: scenarioLabel, fill: COLORS.rose, fontSize: 10, position: "top" }}
+            label={{ value: scenarioLabel, fill: COLORS.rose, fontSize: 10, position: "bottom" }}
           />
         </LineChart>
       </ResponsiveContainer>

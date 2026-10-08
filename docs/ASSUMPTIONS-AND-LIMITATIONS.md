@@ -6,15 +6,15 @@
 |---|---|
 | Repository | Greenfield, local-first application using pnpm. |
 | Runtime | Next.js App Router, strict TypeScript, React, Tailwind CSS, and SQLite. |
-| Deployment | Local demonstration only; no external infrastructure or writes. |
-| Users | Trusted single operator; no production authentication or entitlement model. |
+| Deployment | Local prototype and protected Render demonstration; current free hosting resets synthetic state on restart or redeploy. |
+| Users | Trusted demonstration reviewers with shared access; no enterprise identity or entitlement model. |
 | Branding | Neutral original product mark and supplied palette; no bank logo or client assets. |
 | Data | Entirely synthetic USD portfolio with six representative products and at least 36 months of fictional history. |
 | Forecast | Twelve monthly periods; simplified `1/12` accrual. |
 | AI | `DEMO_MODE=true` by default; deterministic mock responses when no server-side key is configured. |
 | Model | Environment-configurable; no model name is assumed in business logic. |
 | Evidence | TXT, Markdown, CSV, DOCX, and text-based PDF within configured size/MIME limits; no OCR. |
-| Financial scope | Interest-rate and NII sensitivity only. Liquidity and CCAR are future extensions. |
+| Financial scope | Interest-rate and NII sensitivity with a synthetic hedge/EVE overlay. Liquidity and CCAR are future extensions. |
 | Behavior | Piecewise rate pass-through, smoothed lag, bounded S-shaped volume response, and simplified migration/runoff. |
 | Pricing scope | Whole-book, new-and-renewal, or new-production-only application is disclosed by product; mortgage existing-book coupons remain separate from the displayed new-production offer curve. |
 | Governance | Human confirmation is required for material assumptions, ambiguity defaults, and calibration changes. |
@@ -38,7 +38,8 @@ Reference-rate and price-setter proposals captured from interviews are informati
 - Backtests use synthetic observations and do not demonstrate predictive performance on real portfolios.
 - Sensitivity rankings depend on selected perturbations and do not represent a probability distribution or stress-test severity calibration.
 - Only the four parameters named above are editable through the governed calculation path; the remaining fixed synthetic configuration is visible for review but is not yet fully parameter-governed.
-- The optimizer evaluates one same-side reallocation at a time against seeded central paths. It does not optimize liquidity, capital, funding capacity, credit risk, customer behavior, regulatory ratios, or execution feasibility, and it never applies a recommendation.
+- The optimizer compares synthetic swap changes in three maturity buckets against seeded central paths. EVE uses flat endpoint curves, behavioral maturity proxies, and disclosed synthetic Tier 1 capital. It does not represent full ALM valuation, a regulatory framework, executable quotes, hedge accounting, collateral, or transaction costs, and it never applies a recommendation.
+- Deposit own-price responses assume a competitor offer held constant. Floating lending demand decreases with the actual borrower-rate change. Existing mortgage prepayment/retention remains separate from new lending demand; no new-production flow has been silently added.
 
 ## AI limitations
 
@@ -71,6 +72,7 @@ The proposed value proposition—reducing a process staffed by five analysts, in
 - Scenario path construction, severity, factor bounds, ambiguity materiality, and confidence thresholds.
 - Backtest windows, missing-data handling, regimes, metrics, and calibration governance.
 - Approval roles, evidence standards, retention, audit, security, and model-risk classification.
+- Swap instruments and maturities, discount/forward curves, behavioral cash flows, EVE denominator and risk limits, investment portfolio exposure, transaction costs, collateral, and hedge accounting.
 
 ## Mandatory disclosure
 

@@ -1,8 +1,10 @@
 # Treasury Scenario Studio
 
+The editable [six-slide discussion draft](deliverables/Treasury%20Scenario%20Studio%20-%20discussion%20draft.pptx) explains the workflow, treasury feedback, pilot plan, and ongoing maintenance.
+
 Treasury Scenario Studio is a local-first working prototype that turns business judgment into reviewable assumptions, explicit monthly scenario paths, and deterministic interest-rate and NII outcomes for a six-product synthetic USD portfolio.
 
-Interest-rate and NII sensitivity are the implemented prototype scope. Liquidity and CCAR are intentionally shown only as future extensions.
+Interest-rate and NII sensitivity, plus a synthetic hedge/EVE optimizer, are the implemented prototype scope. Liquidity and CCAR are future extensions.
 
 > **Synthetic demonstration data — not a regulatory model or forecast.**
 
@@ -23,7 +25,7 @@ Open [http://localhost:3000](http://localhost:3000), select **Run the guided dem
 
 1. `/capture` — answer or review the synthetic savings interview.
 2. `/hypotheses` — inspect evidence, approve an assumption, and see version history.
-3. `/scenarios` — choose Rapid easing, review its factor paths, and accept the documented ambiguity; or use the balance-sheet optimizer to rank a constrained same-side reallocation across multiple seeded scenarios.
+3. `/scenarios` — choose Rapid easing, review its factor paths, and accept the documented ambiguity; or use the balance-sheet optimizer to compare treasury hedge strategies across scenarios. Choose earnings with an EVE-loss cap, or value with an NII floor.
 4. `/outcomes` — run the deterministic scenario and inspect NII, product contribution, attribution, and reconciliation.
 5. `/backtest` — review the 36-month synthetic replay and create a business-owner follow-up without applying a calibration automatically.
 6. `/brief` — open the executive summary and print/export the demonstration result.
@@ -31,6 +33,8 @@ Open [http://localhost:3000](http://localhost:3000), select **Run the guided dem
 `DEMO_MODE=true` is the default and completes the entire journey, including Scenario Copilot, offline with deterministic mock AI responses. An OpenAI key is optional. To use the live provider, enter a replacement key only through the masked `pnpm run setup` prompt (or place it in `.env.local`), set `DEMO_MODE=false`, and restart the server; never use a `NEXT_PUBLIC_*` variable for a secret.
 
 ## Hosted demo from GitHub
+
+See [the maintenance and pilot runbook](docs/MAINTENANCE.md) for ownership, release checks, feedback measures, and the path to durable storage before broader use.
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ValentinMendezOW/treasury-scenario-studio)
 

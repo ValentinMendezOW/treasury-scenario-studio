@@ -345,25 +345,21 @@ describe("studio model inputs and run metadata", () => {
 });
 
 describe("seeded scenario behavior", () => {
-  it("optimizes a constrained same-side balance shift across multiple scenarios without mutating the snapshot", () => {
+  it("optimizes a constrained hedge strategy across multiple scenarios without mutating the snapshot", () => {
     const snapshot = buildSnapshot();
     const balancesBefore = snapshot.products.map((product) => product.currentBalance);
     const result = optimizeBalanceSheet({
       snapshot,
       scenarioIds: ["rapid-easing", "higher-for-longer", "deposit-pressure"],
-      target: "worst-case-annual-nii",
-      reallocationShare: 0.05,
+      target: "earnings",
+      maxEveLossPercent: 10,
     });
 
     expect(result.scenarioResults).toHaveLength(3);
-    expect(result.optimizedScore).toBeGreaterThanOrEqual(result.baselineScore);
+    expect(result.proposedMetrics.worstAnnualNii).toBeGreaterThanOrEqual(result.baselineMetrics.worstAnnualNii);
+    expect(result.proposedMetrics.eveLossPercent).toBeLessThanOrEqual(10);
     expect(snapshot.products.map((product) => product.currentBalance)).toEqual(balancesBefore);
-    if (result.fromProductId && result.toProductId) {
-      const from = snapshot.products.find((product) => product.id === result.fromProductId);
-      const to = snapshot.products.find((product) => product.id === result.toProductId);
-      expect(from?.assetLiabilityType).toBe(to?.assetLiabilityType);
-      expect(result.transferAmount).toBeGreaterThan(0);
-    }
+    expect(result.recommendation.changes.length).toBeGreaterThan(0);
   });
 
   it("uses the prepayment-index path for mortgage runoff and non-zero floating-loan volume signals", () => {

@@ -15,8 +15,7 @@ async function gotoHydrated(page: Page, path: string) {
   const response = await statePromise;
   expect(response.ok()).toBeTruthy();
   await response.finished();
-  await page.evaluate(() => new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(page.getByTestId("mock-ai-indicator")).toContainText("Audit store: ready");
 }
 
 function waitForApi(page: Page, path: string, method = "POST") {

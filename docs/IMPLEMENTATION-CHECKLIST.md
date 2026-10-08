@@ -66,7 +66,8 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] Result narrative contains only supplied calculated values and distinguishes interpretation/limitations.
 - [x] Command Center leads with three executive messages; Outcomes leads with decision, drivers, traceability, and confirmed factor movements.
 - [x] Guided presentation mode provides an explicit six-step story without removing Scenario Copilot.
-- [x] Deterministic optimizer ranks same-side balance reallocations across selected scenarios without mutating the governed book.
+- [x] Deterministic optimizer compares treasury swap hedges across selected scenarios without mutating the governed book; earnings and value targets constrain the other metric.
+- [x] Draft calculation inputs require explicit confirmation before hedge evaluation; fixed swap rates, runoff, maturities, and valuation limits are inspectable.
 
 ## 6. Backtest, reporting, and exports
 
@@ -85,7 +86,7 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] Unit: bounded volume response and migration conservation.
 - [x] Unit: asset/liability sign, NII reconciliation, and attribution reconciliation.
 - [x] Unit: snapshot reproducibility.
-- [x] Unit: optimizer conservation, immutability, scenario coverage, and non-worse target score.
+- [x] Unit: hedge-search immutability, scenario coverage, explicit cash-flow valuation, target constraints, infeasibility, and reproducibility.
 - [x] Unit: all AI schemas, evidence requirements, malformed retry, and provider parity.
 - [x] Integration: assumption approval/versioning.
 - [x] Integration: scenario creation/run and immutable historical run.
@@ -117,6 +118,7 @@ Check an item only after it is implemented and observed. A checked implementatio
 - [x] `artifacts/screenshots/08-scenario-copilot.png`
 - [x] `artifacts/screenshots/09-hypothesis-product-logic.png`
 - [x] `artifacts/screenshots/10-balance-sheet-optimizer.png`
+- [x] `artifacts/screenshots/11-deposit-volume-response.png`
 - [x] README commands/configuration and final handoff reflect only observed results.
 - [x] Domain-review items and remaining limitations are explicitly listed.
 
@@ -137,3 +139,12 @@ Check an item only after it is implemented and observed. A checked implementatio
 - `corepack pnpm db:reset` followed by `corepack pnpm test:e2e` passed 13/13 Chromium journeys in 3.7 minutes.
 - `corepack pnpm test` passed 114/114 Vitest tests across nine files; lint, strict TypeScript, and the optimized production build passed.
 - Ten populated screenshots were regenerated at 1440 × 900; the Capture, product-logic, and optimizer screens were visually inspected.
+
+## Observed treasury feedback evidence — 2026-10-07
+
+- Lint, strict TypeScript, 124/124 Vitest tests across eleven files, and the optimized production build passed on the final application changes.
+- A clean synthetic reset followed by the full Playwright suite passed 13/13 journeys. After the final optimizer confirmation-gate change, the two affected journeys passed 2/2, covering disabled-before-confirmation, earnings/value targets, feasibility, invalid limits, and unchanged governed state.
+- Browser-test readiness now waits for persisted-state hydration; exports reconcile to the actual persisted run ID and immutable engine version.
+- Eleven populated screenshots were refreshed; the product curves and treasury hedge proposal were visually inspected.
+- Engine version 1.1.0 ties deposit volume to offered-rate advantage and floating-loan demand to borrower coupon changes. Fixed-mortgage existing-book prepayments remain separate from new demand.
+- The maintenance plan documents ownership, quality/cost review, release/rollback, and the current Free-hosting reset limitation. No paid storage upgrade or production approval is claimed.

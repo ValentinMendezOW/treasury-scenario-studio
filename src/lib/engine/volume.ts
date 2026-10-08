@@ -1,6 +1,7 @@
 import type {
   EntityId,
   MoneyAmount,
+  Product,
   VolumeDirection,
   VolumeSensitivity,
 } from "../domain";
@@ -32,6 +33,28 @@ export interface AppliedMigration extends MigrationInstruction {
 export interface MigrationResult {
   balances: Record<EntityId, MoneyAmount>;
   flows: AppliedMigration[];
+}
+
+/**
+ * Deposits respond to their own offered-rate advantage over competitors.
+ * Floating lending responds to the actual borrower coupon after caps/floors.
+ * Fixed lending retains its separate approved runoff/prepayment factor.
+ */
+export function productVolumeSignal(
+  product: Product,
+  clientRate: number,
+  driverValue: number,
+  baseDriverValue: number,
+): number {
+  if (![clientRate, driverValue, baseDriverValue, product.baseClientRate].every(Number.isFinite)) {
+    throw new RangeError("product volume signals must be finite");
+  }
+  if (product.assetLiabilityType === "liability") {
+    return (clientRate - driverValue) - (product.baseClientRate - baseDriverValue);
+  }
+  return product.rateType === "fixed"
+    ? driverValue - baseDriverValue
+    : clientRate - product.baseClientRate;
 }
 
 function validateBounds(lower: number, upper: number): void {

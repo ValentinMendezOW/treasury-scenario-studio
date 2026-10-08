@@ -2,7 +2,11 @@ import type {
   AssumptionSnapshot, Product, ProductAssumption, RateSensitivity, RiskFactor,
   Scenario, ScenarioFactorPath, ScenarioRunOutput, VolumeSensitivity,
 } from "./domain";
-import { productNiiContributions, quantizeMoney, runScenario } from "./engine";
+import {
+  hedgeAnnualNii, hedgeBucketExposures, hedgePresentValue, productNiiContributions, quantizeMoney,
+  runScenario, valueBankingBook, type EveProductProfile, type HedgeBucket,
+  type HedgeBucketExposure, type HedgeDirection, type HedgePosition,
+} from "./engine";
 import { assumptions, products, riskFactors, scenarios, type StudioScenario } from "./seeds";
 
 export type ScenarioVariant = "mild" | "central" | "severe";
@@ -38,23 +42,67 @@ export interface StudioRunOptions {
   parameterOverrides?: ProductParameterOverrides;
 }
 
-export type OptimizationTarget = "average-annual-nii" | "worst-case-annual-nii";
+export type OptimizationTarget = "earnings" | "value";
+
+export interface HedgeOptimizationMetrics {
+  worstAnnualNii: number;
+  averageAnnualNii: number;
+  worstEveLoss: number;
+  eveLossPercent: number;
+  baseEve: number;
+}
+
+export interface HedgeModelAssumptions {
+  modelVersion: string;
+  tier1Capital: number;
+  discountBaseRate: number;
+  discountMethod: string;
+  eveShockMethod: string;
+  couponMethod: string;
+  niiHorizonMonths: number;
+  notionalStep: number;
+  positionLimit: number;
+  maxBucketAdjustment: number;
+  productProfiles: EveProductProfile[];
+  limitations: string[];
+}
 
 export interface BalanceOptimizationResult {
   target: OptimizationTarget;
+  status: "feasible" | "infeasible";
   scenarioIds: string[];
-  reallocationShare: number;
-  fromProductId: string | null;
-  toProductId: string | null;
-  transferAmount: number;
-  baselineScore: number;
-  optimizedScore: number;
+  constraints: { maxEveLossPercent: number; minAnnualNii: number; maxHedgeNotional: number };
+  baselineMetrics: HedgeOptimizationMetrics;
+  proposedMetrics: HedgeOptimizationMetrics;
+  recommendation: {
+    id: string;
+    title: string;
+    description: string;
+    changes: Array<{
+      bucket: HedgeBucket;
+      direction: HedgeDirection;
+      notionalChange: number;
+      proposedNotional: number;
+      proposedDirection: HedgeDirection;
+    }>;
+  };
+  baselinePositions: HedgePosition[];
+  proposedPositions: HedgePosition[];
+  baselineBucketExposures: HedgeBucketExposure[];
+  proposedBucketExposures: HedgeBucketExposure[];
+  assumptions: HedgeModelAssumptions;
+  searchedCandidates: number;
+  feasibleCandidates: number;
   scenarioResults: Array<{
     scenarioId: string;
     scenarioName: string;
     baselineAnnualNii: number;
-    optimizedAnnualNii: number;
-    improvement: number;
+    proposedAnnualNii: number;
+    niiChange: number;
+    baselineEveChange: number;
+    proposedEveChange: number;
+    baselineEveLossPercent: number;
+    proposedEveLossPercent: number;
   }>;
 }
 
@@ -314,88 +362,169 @@ export function portfolioNiiChange(output: ScenarioRunOutput) {
   return quantizeMoney(output.attribution.scenarioNii - output.attribution.baselineNii);
 }
 
+/** Visible synthetic maturity and capital assumptions for the hedge overlay. */
+export function buildHedgeModelAssumptions(snapshot: AssumptionSnapshot): HedgeModelAssumptions {
+  const discountBaseRate = snapshot.riskFactors.find((factor) => factor.id === "sofr")?.baseValue;
+  if (discountBaseRate === undefined) throw new RangeError("SOFR is required for the hedge model");
+  const profiles: Record<string, Omit<EveProductProfile, "productId" | "productName">> = {
+    "retail-nib-dda": { maturityMonths: 36, monthlyRunoffRate: 0.012, couponBehavior: "administered", bucket: "medium" },
+    "retail-savings": { maturityMonths: 36, monthlyRunoffRate: 0, couponBehavior: "administered", bucket: "medium" },
+    "retail-term": { maturityMonths: 12, monthlyRunoffRate: 0.0238, couponBehavior: "fixed", bucket: "short" },
+    "mortgages-fixed": { maturityMonths: 120, monthlyRunoffRate: 0.0055, couponBehavior: "fixed", bucket: "long" },
+    "heloc-floating": { maturityMonths: 60, monthlyRunoffRate: 0.01, couponBehavior: "floating", bucket: "medium" },
+    "commercial-ci": { maturityMonths: 36, monthlyRunoffRate: 0.007, couponBehavior: "floating", bucket: "medium" },
+  };
+  return {
+    modelVersion: "synthetic-hedge-overlay-1.0",
+    tier1Capital: 1_250_000_000,
+    discountBaseRate,
+    discountMethod: "Flat SOFR curve; monthly compounding. PV = sum of cashflow / (1 + rate / 12)^month.",
+    eveShockMethod: "Time-zero endpoint shock: scenario month-12 SOFR sets the flat discount curve; endpoint product factors set future coupon targets.",
+    couponMethod: "Monthly opening balance × coupon / 12, plus principal runoff and residual principal at maturity. Floating/administered coupons follow reviewed pricing and lag rules; existing mortgages and term deposits keep fixed coupons.",
+    niiHorizonMonths: 12,
+    notionalStep: 250_000_000,
+    positionLimit: 2_000_000_000,
+    maxBucketAdjustment: 500_000_000,
+    productProfiles: snapshot.products.map((product) => {
+      const profile = profiles[product.id];
+      if (!profile) throw new RangeError(`no synthetic EVE maturity profile for ${product.id}`);
+      return { productId: product.id, productName: product.name, ...profile };
+    }),
+    limitations: [
+      "Synthetic Tier 1 capital and behavioral maturities require treasury review; the selected EVE tolerance is a user constraint, not a regulatory threshold.",
+      "The six-product book has no separate investment portfolio. Hedge actions change a treasury swap overlay against the modeled fixed/floating exposures.",
+      "EVE runs off the starting book with no new business, migration, or scenario-dependent prepayments. NII retains the existing engine's volume behavior.",
+      "Flat endpoint curves omit yield-curve shape, basis risk, optionality, credit/funding spreads, collateral, execution costs, and hedge accounting.",
+      "Monthly simple SOFR settlements are illustrative, not market OIS compounding or executable swap quotes.",
+      "The discrete search covers at most ±$500m per bucket in $250m steps; a broader calibrated hedge universe is needed for production optimization.",
+    ],
+  };
+}
+
+export function baselineHedgePositions(assumptions: HedgeModelAssumptions): HedgePosition[] {
+  return [
+    { bucket: "short", label: "Short · 1 year", maturityMonths: 12, direction: "receive-fixed", notional: 250_000_000, fixedRate: assumptions.discountBaseRate },
+    { bucket: "medium", label: "Medium · 3 years", maturityMonths: 36, direction: "pay-fixed", notional: 250_000_000, fixedRate: assumptions.discountBaseRate },
+    { bucket: "long", label: "Long · 7 years", maturityMonths: 84, direction: "pay-fixed", notional: 500_000_000, fixedRate: assumptions.discountBaseRate },
+  ];
+}
+
 /**
- * Deterministic, transparent one-step balance reallocation search. It preserves
- * total balances within the asset or liability side and never mutates the
- * governed snapshot; the result is a proposal for human review.
+ * Deterministic hedge search, preserving every product balance and assumption.
+ * ponytail: 125 transparent grid candidates; expand the calibrated universe
+ * and use a solver only when real curve/hedge constraints justify it.
  */
 export function optimizeBalanceSheet(input: {
   snapshot: AssumptionSnapshot;
   scenarioIds: string[];
   target: OptimizationTarget;
-  reallocationShare: number;
+  maxEveLossPercent?: number;
+  minAnnualNii?: number;
+  maxHedgeNotional?: number;
   variant?: ScenarioVariant;
 }): BalanceOptimizationResult {
   const scenarioIds = [...new Set(input.scenarioIds)];
   if (scenarioIds.length < 2) throw new RangeError("select at least two scenarios");
-  if (!Number.isFinite(input.reallocationShare) || input.reallocationShare <= 0 || input.reallocationShare > 0.25) {
-    throw new RangeError("reallocation share must be greater than zero and no more than 25%");
-  }
-  const selectedScenarios = scenarioIds.map((id) => {
+  if (input.target !== "earnings" && input.target !== "value") throw new RangeError("unknown optimization target");
+  const assumptions = buildHedgeModelAssumptions(input.snapshot);
+  const maxEveLossPercent = input.maxEveLossPercent ?? 10;
+  const maxHedgeNotional = input.maxHedgeNotional ?? assumptions.positionLimit;
+  if (!Number.isFinite(maxEveLossPercent) || maxEveLossPercent < 0 || maxEveLossPercent > 100) throw new RangeError("EVE loss tolerance must be between zero and 100 percent");
+  if (!Number.isFinite(maxHedgeNotional) || maxHedgeNotional < 0 || maxHedgeNotional > assumptions.positionLimit) throw new RangeError("gross hedge notional must be between zero and $2bn");
+  const baselinePositions = baselineHedgePositions(assumptions);
+  const baseBookValue = valueBankingBook({ snapshot: input.snapshot, profiles: assumptions.productProfiles, discountRate: assumptions.discountBaseRate });
+  const selectedScenarios = scenarioIds.map((id, index) => {
     const scenario = scenarios.find((candidate) => candidate.id === id);
     if (!scenario) throw new RangeError(`unknown optimization scenario: ${id}`);
-    return scenario;
+    const run = calculateStudioRun(id, input.variant ?? "central", {}, { runSequence: index + 1, snapshot: input.snapshot, horizonMonths: 12 });
+    const factorValues = Object.fromEntries(run.confirmedFactorPaths.filter((path) => path.month === 12).map((path) => [path.riskFactorId, path.value]));
+    const floatingRates = Array.from({ length: 12 }, (_, month) => run.confirmedFactorPaths.find((path) => path.riskFactorId === "sofr" && path.month === month + 1)?.value ?? assumptions.discountBaseRate);
+    const discountRate = factorValues.sofr ?? assumptions.discountBaseRate;
+    return {
+      scenarioId: id, scenarioName: scenario.name,
+      unhedgedAnnualNii: annualNii(run), floatingRates, discountRate,
+      bookEve: valueBankingBook({ snapshot: input.snapshot, profiles: assumptions.productProfiles, discountRate, factorValues }).economicValue,
+    };
   });
-  const variant = input.variant ?? "central";
-  const evaluate = (snapshot: AssumptionSnapshot, suffix: string) => selectedScenarios.map((scenario, index) => ({
-    scenarioId: scenario.id,
-    scenarioName: scenario.name,
-    annualNii: annualNii(calculateStudioRun(scenario.id, variant, {}, {
-      runId: `OPT-${suffix}-${index + 1}`,
-      runSequence: index + 1,
-      snapshot,
-      horizonMonths: scenario.horizonMonths,
-    })),
-  }));
-  const score = (values: Array<{ annualNii: number }>) => input.target === "worst-case-annual-nii"
-    ? Math.min(...values.map((item) => item.annualNii))
-    : values.reduce((sum, item) => sum + item.annualNii, 0) / values.length;
-
-  const baseline = evaluate(input.snapshot, "BASE");
-  let best = {
-    fromProductId: null as string | null,
-    toProductId: null as string | null,
-    transferAmount: 0,
-    score: score(baseline),
-    values: baseline,
+  const evaluate = (positions: HedgePosition[]) => {
+    const baseEve = quantizeMoney(baseBookValue.economicValue + hedgePresentValue(positions, assumptions.discountBaseRate));
+    const results = selectedScenarios.map((scenario) => ({
+      scenarioId: scenario.scenarioId,
+      scenarioName: scenario.scenarioName,
+      annualNii: quantizeMoney(scenario.unhedgedAnnualNii + hedgeAnnualNii(positions, scenario.floatingRates)),
+      eveChange: quantizeMoney(scenario.bookEve + hedgePresentValue(positions, scenario.discountRate) - baseEve),
+    }));
+    const worstEveLoss = Math.max(0, ...results.map((result) => -result.eveChange));
+    const metrics: HedgeOptimizationMetrics = {
+      worstAnnualNii: Math.min(...results.map((result) => result.annualNii)),
+      averageAnnualNii: quantizeMoney(results.reduce((sum, result) => sum + result.annualNii, 0) / results.length),
+      worstEveLoss,
+      eveLossPercent: worstEveLoss / assumptions.tier1Capital * 100,
+      baseEve,
+    };
+    return { positions, results, metrics };
   };
-
-  for (const from of input.snapshot.products) {
-    for (const to of input.snapshot.products) {
-      if (from.id === to.id || from.assetLiabilityType !== to.assetLiabilityType) continue;
-      const transferAmount = quantizeMoney(from.currentBalance * input.reallocationShare);
-      const candidateSnapshot: AssumptionSnapshot = {
-        ...input.snapshot,
-        version: `${input.snapshot.version}-OPT-${from.id}-${to.id}`,
-        products: input.snapshot.products.map((product) => product.id === from.id
-          ? { ...product, currentBalance: quantizeMoney(product.currentBalance - transferAmount) }
-          : product.id === to.id
-            ? { ...product, currentBalance: quantizeMoney(product.currentBalance + transferAmount) }
-            : product),
-      };
-      const values = evaluate(candidateSnapshot, `${from.id}-${to.id}`);
-      const candidateScore = score(values);
-      if (candidateScore > best.score) {
-        best = { fromProductId: from.id, toProductId: to.id, transferAmount, score: candidateScore, values };
+  const baseline = evaluate(baselinePositions);
+  const minAnnualNii = input.minAnnualNii ?? baseline.metrics.worstAnnualNii;
+  if (!Number.isFinite(minAnnualNii)) throw new RangeError("annual NII floor must be finite");
+  const feasible = (candidate: ReturnType<typeof evaluate>) => candidate.positions.reduce((total, position) => total + position.notional, 0) <= maxHedgeNotional
+    && (input.target === "earnings" ? candidate.metrics.eveLossPercent <= maxEveLossPercent : candidate.metrics.worstAnnualNii >= minAnnualNii);
+  const better = (candidate: ReturnType<typeof evaluate>, incumbent: ReturnType<typeof evaluate>) => input.target === "earnings"
+    ? candidate.metrics.worstAnnualNii > incumbent.metrics.worstAnnualNii
+      || candidate.metrics.worstAnnualNii === incumbent.metrics.worstAnnualNii && candidate.metrics.worstEveLoss < incumbent.metrics.worstEveLoss
+    : candidate.metrics.worstEveLoss < incumbent.metrics.worstEveLoss
+      || candidate.metrics.worstEveLoss === incumbent.metrics.worstEveLoss && candidate.metrics.worstAnnualNii > incumbent.metrics.worstAnnualNii;
+  let best: ReturnType<typeof evaluate> | null = feasible(baseline) ? baseline : null;
+  let searchedCandidates = 0;
+  let feasibleCandidates = 0;
+  for (const shortStep of [-2, -1, 0, 1, 2]) {
+    for (const mediumStep of [-2, -1, 0, 1, 2]) {
+      for (const longStep of [-2, -1, 0, 1, 2]) {
+        const steps = [shortStep, mediumStep, longStep];
+        const positions = baselinePositions.map((position, index): HedgePosition => {
+          const signedNotional = (position.direction === "pay-fixed" ? 1 : -1) * position.notional + steps[index]! * assumptions.notionalStep;
+          return { ...position, direction: signedNotional >= 0 ? "pay-fixed" : "receive-fixed", notional: Math.abs(signedNotional) };
+        });
+        searchedCandidates += 1;
+        const candidate = evaluate(positions);
+        if (!feasible(candidate)) continue;
+        feasibleCandidates += 1;
+        if (!best || better(candidate, best)) best = candidate;
       }
     }
   }
-
+  const proposed = best ?? baseline;
+  const changes = best ? proposed.positions.flatMap((position, index) => {
+    const previous = baselinePositions[index]!;
+    const difference = (position.direction === "pay-fixed" ? 1 : -1) * position.notional - (previous.direction === "pay-fixed" ? 1 : -1) * previous.notional;
+    return difference === 0 ? [] : [{ bucket: position.bucket, direction: difference > 0 ? "pay-fixed" as const : "receive-fixed" as const, notionalChange: Math.abs(difference), proposedNotional: position.notional, proposedDirection: position.direction }];
+  }) : [];
+  const title = !best ? "No hedge strategy meets the selected constraint"
+    : changes.length === 0 ? "Keep the current hedge positions"
+      : changes.length > 1 ? "Rebalance hedge duration across time buckets"
+        : changes[0]!.direction === "pay-fixed" ? "Add value protection by reducing fixed-rate duration" : "Extend fixed-rate protection for earnings";
   return {
-    target: input.target,
-    scenarioIds,
-    reallocationShare: input.reallocationShare,
-    fromProductId: best.fromProductId,
-    toProductId: best.toProductId,
-    transferAmount: best.transferAmount,
-    baselineScore: score(baseline),
-    optimizedScore: best.score,
-    scenarioResults: baseline.map((baselineResult, index) => ({
-      scenarioId: baselineResult.scenarioId,
-      scenarioName: baselineResult.scenarioName,
-      baselineAnnualNii: baselineResult.annualNii,
-      optimizedAnnualNii: best.values[index]?.annualNii ?? baselineResult.annualNii,
-      improvement: quantizeMoney((best.values[index]?.annualNii ?? baselineResult.annualNii) - baselineResult.annualNii),
+    target: input.target, status: best ? "feasible" : "infeasible", scenarioIds,
+    constraints: { maxEveLossPercent, minAnnualNii, maxHedgeNotional },
+    baselineMetrics: baseline.metrics, proposedMetrics: proposed.metrics,
+    recommendation: {
+      id: !best ? "infeasible" : changes.length === 0 ? "hold" : "hedge-duration-rebalance",
+      title,
+      description: !best ? "No candidate in the disclosed hedge grid satisfies the constraint. Current positions are shown for reference; they are not a feasible recommendation. Review the limit or the hedge universe."
+        : "Pay-fixed / receive-SOFR reduces fixed-rate duration and gains when rates rise; receive-fixed / pay-SOFR extends duration and supports earnings when rates fall. Treasury review is required before execution.",
+      changes,
+    },
+    baselinePositions, proposedPositions: proposed.positions,
+    baselineBucketExposures: hedgeBucketExposures({ snapshot: input.snapshot, profiles: assumptions.productProfiles, positions: baselinePositions, discountRate: assumptions.discountBaseRate }),
+    proposedBucketExposures: hedgeBucketExposures({ snapshot: input.snapshot, profiles: assumptions.productProfiles, positions: proposed.positions, discountRate: assumptions.discountBaseRate }),
+    assumptions, searchedCandidates, feasibleCandidates,
+    scenarioResults: baseline.results.map((result, index) => ({
+      scenarioId: result.scenarioId, scenarioName: result.scenarioName,
+      baselineAnnualNii: result.annualNii, proposedAnnualNii: proposed.results[index]!.annualNii,
+      niiChange: quantizeMoney(proposed.results[index]!.annualNii - result.annualNii),
+      baselineEveChange: result.eveChange, proposedEveChange: proposed.results[index]!.eveChange,
+      baselineEveLossPercent: Math.max(0, -result.eveChange) / assumptions.tier1Capital * 100,
+      proposedEveLossPercent: Math.max(0, -proposed.results[index]!.eveChange) / assumptions.tier1Capital * 100,
     })),
   };
 }

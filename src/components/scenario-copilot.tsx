@@ -268,8 +268,10 @@ function buildFacts(page: CopilotPage, studio: ReturnType<typeof useStudio>): Sc
       kind: "assumption",
       label: `${selectedProduct.shortName} volume relationship`,
       statement: selectedProduct.side === "liability"
-        ? `The balance response declines as the ${selectedProduct.volumeDriverFactorId} premium over the client rate widens; the response is bounded and lagged.`
-        : `The balance response is ${selectedProduct.volumeDirection} to the absolute move in ${selectedProduct.volumeDriverFactorId}; the response is bounded and lagged.`,
+        ? "Deposit volume increases as its own offered client rate rises, holding competitor offers constant. Balances decrease when competitor offers become more attractive. The engine uses the change in client-rate advantage versus competitors, with a bounded and lagged response."
+        : selectedProduct.rateType === "fixed"
+          ? "Higher offered mortgage rates reduce demand for new loans. The existing fixed-coupon book has a separate prepayment/runoff relationship: higher prepayment index reduces retained balances, while slower prepayments may retain more balances as market rates rise. New-production flow is not yet an engine input."
+          : "Lending volume decreases as the actual client borrowing rate rises, with contractual caps and floors applied first. The response to client-rate change is bounded and lagged.",
       source: selectedProduct.provenance,
       href: "/hypotheses",
     }),

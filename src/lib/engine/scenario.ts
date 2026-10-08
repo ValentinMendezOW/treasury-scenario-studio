@@ -24,11 +24,12 @@ import {
 import {
   applyFungibleMigrations,
   laggedVolumeMultipliers,
+  productVolumeSignal,
   volumeMultiplierFromSensitivity,
   type MigrationInstruction,
 } from "./volume";
 
-export const ENGINE_VERSION = "1.0.0";
+export const ENGINE_VERSION = "1.1.0";
 
 function clonePlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -244,24 +245,14 @@ function volumePathForProduct(
   horizonMonths: number,
 ): number[] {
   if (!sensitivity) return Array(horizonMonths).fill(1) as number[];
-  const baseSpread = product.baseClientRate - baseFactorValue(sensitivity.driverFactorId);
   const targets = Array.from({ length: horizonMonths }, (_, index) => {
-    if (product.assetLiabilityType === "asset") {
-      // Asset utilization/prepayment responds to an absolute move in its
-      // approved driver. Using a client-rate spread would cancel exactly for
-      // floating-rate products whose coupon follows that same driver.
-      return volumeMultiplierFromSensitivity(
-        factorValue(sensitivity.driverFactorId, index + 1) -
-          baseFactorValue(sensitivity.driverFactorId),
-        0,
-        sensitivity,
-      );
-    }
-    const scenarioSpread =
-      (scenarioClientRates[index] ?? product.baseClientRate) -
-      factorValue(sensitivity.driverFactorId, index + 1);
     return volumeMultiplierFromSensitivity(
-      scenarioSpread - baseSpread,
+      productVolumeSignal(
+        product,
+        scenarioClientRates[index] ?? product.baseClientRate,
+        factorValue(sensitivity.driverFactorId, index + 1),
+        baseFactorValue(sensitivity.driverFactorId),
+      ),
       0,
       sensitivity,
     );

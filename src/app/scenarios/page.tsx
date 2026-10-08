@@ -45,8 +45,11 @@ export default function ScenarioStudioPage() {
   const [clarificationEndpoints, setClarificationEndpoints] = useState<Record<string, string>>({});
   const [workspace, setWorkspace] = useState<"builder" | "optimizer">("builder");
   const [optimizerScenarioIds, setOptimizerScenarioIds] = useState<string[]>(scenarios.map((item) => item.id));
-  const [optimizationTarget, setOptimizationTarget] = useState<OptimizationTarget>("worst-case-annual-nii");
-  const [reallocationShare, setReallocationShare] = useState(0.05);
+  const [optimizationTarget, setOptimizationTarget] = useState<OptimizationTarget>("earnings");
+  const [maxEveLossPercent, setMaxEveLossPercent] = useState("10");
+  const [minAnnualNiiMillions, setMinAnnualNiiMillions] = useState("");
+  const [maxHedgeNotional, setMaxHedgeNotional] = useState(2_000_000_000);
+  const [optimizationError, setOptimizationError] = useState<string | null>(null);
   const [optimizationResult, setOptimizationResult] = useState<BalanceOptimizationResult | null>(null);
   const scenario = scenarios.find((item) => item.id === scenarioId) ?? scenarios[0];
   const persistenceUnsafe = persistenceStatus === "saving" || persistenceStatus === "error";
@@ -75,6 +78,9 @@ export default function ScenarioStudioPage() {
     }];
   })), [assumptions]);
   const optimizerSnapshot = useMemo(() => buildSnapshot({}, undefined, optimizerOverrides), [optimizerOverrides]);
+  const optimizerInputsValid = optimizationTarget === "earnings"
+    ? maxEveLossPercent.trim() !== "" && Number.isFinite(Number(maxEveLossPercent)) && Number(maxEveLossPercent) >= 0 && Number(maxEveLossPercent) <= 100
+    : minAnnualNiiMillions === "" || (Number.isFinite(Number(minAnnualNiiMillions)) && Number(minAnnualNiiMillions) >= 0);
 
   function updateEndPoint(factorId: string, rawValue: string) {
     const end = Number(rawValue) / 100;
@@ -140,23 +146,34 @@ export default function ScenarioStudioPage() {
   }
 
   function runOptimizer() {
-    const result = optimizeBalanceSheet({
-      snapshot: optimizerSnapshot,
-      scenarioIds: optimizerScenarioIds,
-      target: optimizationTarget,
-      reallocationShare,
-    });
-    setOptimizationResult(result);
-    notify(`Optimizer evaluated ${optimizerScenarioIds.length} scenarios without changing the governed balance sheet.`);
+    setOptimizationError(null);
+    if (!calculationAssumptionsConfirmed) {
+      setOptimizationError("Confirm current calculation assumptions before evaluating hedges.");
+      return;
+    }
+    try {
+      const result = optimizeBalanceSheet({
+        snapshot: optimizerSnapshot,
+        scenarioIds: optimizerScenarioIds,
+        target: optimizationTarget,
+        maxEveLossPercent: Number(maxEveLossPercent),
+        minAnnualNii: minAnnualNiiMillions === "" ? undefined : Number(minAnnualNiiMillions) * 1_000_000,
+        maxHedgeNotional,
+      });
+      setOptimizationResult(result);
+      notify(result.status === "feasible" ? `Evaluated hedge strategies across ${optimizerScenarioIds.length} scenarios. Treasury review is required.` : "No hedge strategy meets the selected constraint. Review the limit or hedge capacity.");
+    } catch (error) {
+      setOptimizationError(error instanceof Error ? error.message : "Unable to evaluate hedge strategies. Review the inputs and try again.");
+    }
   }
 
   return (
     <div className="page" data-testid="scenario-studio">
       <PageHeader
         eyebrow="03 · Scenario Studio"
-        title={workspace === "builder" ? "Translate narrative into explicit factor paths" : "Optimize the balance sheet across scenarios"}
-        subtitle={workspace === "builder" ? "The Scenario Translator separates interpretation from calculation. Review each model-inferred path, resolve material ambiguity, and only then run the deterministic engine." : "Compare constrained, same-side reallocations across multiple scenarios. The deterministic engine ranks proposals; it never changes the governed book."}
-        actions={workspace === "builder" ? <><button className="btn btn-ghost" onClick={() => { void saveDraft(); }} disabled={persistenceUnsafe}><Save aria-hidden="true" />{savedAt ? `Saved ${savedAt}` : "Save draft"}</button><button className="btn btn-rose" onClick={() => { void run(); }} disabled={!scenarioInterpreted || !ambiguitiesAccepted || !calculationAssumptionsConfirmed || aiBusy === "scenario" || persistenceUnsafe} data-testid="run-scenario"><Play aria-hidden="true" />Run scenario</button></> : <button className="btn btn-primary" onClick={runOptimizer} disabled={optimizerScenarioIds.length < 2 || calculationBlockers.length > 0} data-testid="run-optimizer"><Scale aria-hidden="true" />Run optimizer</button>}
+        title={workspace === "builder" ? "Translate narrative into explicit factor paths" : "Optimize hedging across scenarios"}
+        subtitle={workspace === "builder" ? "The Scenario Translator separates interpretation from calculation. Review each model-inferred path, resolve material ambiguity, and only then run the deterministic engine." : "Choose earnings or economic value as the main target, set a limit on the other, and compare treasury hedge strategies across scenarios."}
+        actions={workspace === "builder" ? <><button className="btn btn-ghost" onClick={() => { void saveDraft(); }} disabled={persistenceUnsafe}><Save aria-hidden="true" />{savedAt ? `Saved ${savedAt}` : "Save draft"}</button><button className="btn btn-rose" onClick={() => { void run(); }} disabled={!scenarioInterpreted || !ambiguitiesAccepted || !calculationAssumptionsConfirmed || aiBusy === "scenario" || persistenceUnsafe} data-testid="run-scenario"><Play aria-hidden="true" />Run scenario</button></> : <button className="btn btn-primary" onClick={runOptimizer} disabled={!optimizerInputsValid || optimizerScenarioIds.length < 2 || !calculationAssumptionsConfirmed || persistenceUnsafe} data-testid="run-optimizer"><Scale aria-hidden="true" />Run optimizer</button>}
       />
 
       <div className="workspace-tabs" role="tablist" aria-label="Scenario Studio workspace">
@@ -256,24 +273,36 @@ export default function ScenarioStudioPage() {
 
       {workspace === "optimizer" && <section className="grid grid-3" data-testid="balance-sheet-optimizer">
         <div className="card">
-          <CardHeader title="Optimization constraints" caption="One transparent reallocation at a time; asset and liability totals remain separately conserved." action={<span className="chip chip-live">Deterministic search</span>} />
+          <CardHeader title="Hedging objective and limits" caption="Compare fixed/floating swaps in short, medium, and long maturity buckets." action={<span className="chip chip-live">Deterministic search</span>} />
           <div className="card-body stack" style={{ gap: 15 }}>
             <fieldset className="optimizer-scenarios"><legend>Scenarios ({optimizerScenarioIds.length} selected)</legend>{scenarios.map((item) => <label key={item.id}><input type="checkbox" checked={optimizerScenarioIds.includes(item.id)} onChange={() => toggleOptimizationScenario(item.id)} /><span><strong>{item.name}</strong><small>{item.summary}</small></span></label>)}</fieldset>
             {optimizerScenarioIds.length < 2 && <div className="callout warn" role="alert">Select at least two scenarios to optimize across a range of conditions.</div>}
-            <label className="field"><span>Target metric</span><select className="select" value={optimizationTarget} onChange={(event) => { setOptimizationTarget(event.target.value as OptimizationTarget); setOptimizationResult(null); }}><option value="worst-case-annual-nii">Maximize worst-case annual NII</option><option value="average-annual-nii">Maximize average annual NII</option></select></label>
-            <label className="field"><span>Maximum one-step shift</span><select className="select" value={reallocationShare} onChange={(event) => { setReallocationShare(Number(event.target.value)); setOptimizationResult(null); }}><option value={0.05}>5% of source balance</option><option value={0.1}>10% of source balance</option><option value={0.15}>15% of source balance</option></select></label>
+            <label className="field"><span>Main target</span><select className="select" value={optimizationTarget} onChange={(event) => { setOptimizationTarget(event.target.value as OptimizationTarget); setOptimizationResult(null); setOptimizationError(null); }}><option value="earnings">Earnings — maximize worst-case annual NII</option><option value="value">Value — minimize worst-case EVE loss</option></select></label>
+            {optimizationTarget === "earnings" ? <label className="field"><span>Maximum EVE loss (% of Tier 1 capital)</span><input className="input" type="number" min="0" max="100" step="0.5" value={maxEveLossPercent} onChange={(event) => { setMaxEveLossPercent(event.target.value); setOptimizationResult(null); }} /><small className="helper">Limit applies in every selected scenario. 10% is your illustrative risk tolerance, not a regulatory threshold.</small></label> : <label className="field"><span>Minimum annual NII (USD millions)</span><input className="input" type="number" min="0" step="1" placeholder="Current worst-case NII" value={minAnnualNiiMillions} onChange={(event) => { setMinAnnualNiiMillions(event.target.value); setOptimizationResult(null); }} /><small className="helper">Leave blank to preserve current worst-case NII. The floor applies in every selected scenario.</small></label>}
+            <label className="field"><span>Maximum gross hedge notional</span><select className="select" value={maxHedgeNotional} onChange={(event) => { setMaxHedgeNotional(Number(event.target.value)); setOptimizationResult(null); }}><option value={500_000_000}>USD 500 million</option><option value={1_000_000_000}>USD 1 billion</option><option value={2_000_000_000}>USD 2 billion</option></select></label>
+            {!optimizerInputsValid && <div className="callout warn" role="alert">Enter a valid risk limit or NII floor before evaluating.</div>}
             {calculationBlockers.length > 0 && <div className="callout warn"><strong>Optimizer blocked.</strong><br />Resolve unknown or rejected engine-active assumptions in the <Link href="/hypotheses">Hypothesis Book</Link>.</div>}
-            <button className="btn btn-primary" onClick={runOptimizer} disabled={optimizerScenarioIds.length < 2 || calculationBlockers.length > 0}><Scale aria-hidden="true" />Evaluate constrained shifts</button>
-            <p className="helper">The optimizer evaluates the current reviewed snapshot with the seeded central factor paths. It does not persist or apply a balance change.</p>
+            {calculationBlockers.length === 0 && calculationDrafts.length > 0 && <div className="callout"><strong>Confirm calculation inputs.</strong><br />{calculationDrafts.length} draft or follow-up assumption versions require explicit confirmation before evaluating hedges.<button className="btn btn-ghost" style={{ marginTop: 10 }} onClick={confirmCalculationAssumptions} disabled={calculationAssumptionsConfirmed} data-testid="confirm-calculation-assumptions"><Check aria-hidden="true" />{calculationAssumptionsConfirmed ? "Calculation assumptions confirmed" : "Confirm current calculation assumptions"}</button></div>}
+            <button className="btn btn-primary" onClick={runOptimizer} disabled={!optimizerInputsValid || optimizerScenarioIds.length < 2 || !calculationAssumptionsConfirmed || persistenceUnsafe}><Scale aria-hidden="true" />Evaluate hedge strategies</button>
+            {optimizationError && <div className="callout warn" role="alert">{optimizationError}</div>}
+            <p className="helper">NII covers 12 months. Economic value of equity (EVE) uses discounted cash flows to assumed maturity. Portfolio balances stay fixed for the hedge search.</p>
+            <p className="helper">The current reviewed snapshot and selected seeded central paths supply the model inputs. A proposal never executes a hedge.</p>
           </div>
         </div>
         <div className="card span-2">
-          <CardHeader title="Optimization proposal" caption="Ranked from deterministic engine results across the selected scenarios; human review remains mandatory." action={optimizationResult ? <span className="chip chip-follow-up">Proposal only</span> : undefined} />
-          {!optimizationResult ? <div className="empty-state"><Scale /><h2 className="section-title">Ready to evaluate {optimizerScenarioIds.length} scenarios</h2><p>Choose the target and shift limit, then run the optimizer to compare all eligible same-side product pairs.</p></div> : <div className="card-body">
-            <div className="optimizer-recommendation"><div><div className="kpi-label">Recommended constrained action</div><h2>{optimizationResult.fromProductId && optimizationResult.toProductId ? <>Shift {formatMoney(optimizationResult.transferAmount)} from {products.find((item) => item.id === optimizationResult.fromProductId)?.shortName} to {products.find((item) => item.id === optimizationResult.toProductId)?.shortName}</> : "Keep the current allocation"}</h2><p>{optimizationResult.fromProductId ? "This is the highest-ranked one-step shift under the selected target and scenarios." : "No permitted one-step reallocation improved the selected target."}</p></div><div className="optimizer-uplift"><span>Target improvement</span><strong>{formatMoney(optimizationResult.optimizedScore - optimizationResult.baselineScore)}</strong></div></div>
-            <div className="grid grid-3" style={{ margin: "18px 0" }}><div className="callout"><strong>Current score</strong><br />{formatMoney(optimizationResult.baselineScore)}</div><div className="callout success"><strong>Optimized score</strong><br />{formatMoney(optimizationResult.optimizedScore)}</div><div className="callout"><strong>Coverage</strong><br />{optimizationResult.scenarioIds.length} scenarios · central paths</div></div>
-            <div className="table-wrap"><table className="data-table"><thead><tr><th>Scenario</th><th className="num">Current annual NII</th><th className="num">Proposed annual NII</th><th className="num">Change</th></tr></thead><tbody>{optimizationResult.scenarioResults.map((item) => <tr key={item.scenarioId}><td><strong>{item.scenarioName}</strong></td><td className="num">{formatMoney(item.baselineAnnualNii)}</td><td className="num">{formatMoney(item.optimizedAnnualNii)}</td><td className="num"><strong style={{ color: item.improvement >= 0 ? "var(--green)" : "var(--danger)" }}>{formatMoney(item.improvement)}</strong></td></tr>)}</tbody></table></div>
-            <div className="callout warn" style={{ marginTop: 16 }}><strong>Review gate:</strong> this recommendation uses synthetic balances and illustrative constraints. It is not applied to the governed book and is not approved for pricing, liquidity, capital, or regulatory decisions.</div>
+          <CardHeader title="Treasury hedge proposal" caption="Compare earnings and value impact before a treasury reviewer approves a strategy." action={optimizationResult ? <span className={`chip ${optimizationResult.status === "feasible" ? "chip-follow-up" : "chip-rejected"}`}>{optimizationResult.status === "feasible" ? "Proposal only" : "No feasible strategy"}</span> : undefined} />
+          {!optimizationResult ? <div className="empty-state"><Scale /><h2 className="section-title">Ready to evaluate {optimizerScenarioIds.length} scenarios</h2><p>Choose the main target and the constraint on the other metric, then compare hedge changes across maturity buckets.</p></div> : <div className="card-body">
+            <div className="optimizer-recommendation"><div><div className="kpi-label">{optimizationResult.status === "feasible" ? "Recommended hedge strategy" : "Constraint review required"}</div><h2>{optimizationResult.recommendation.title}</h2><p>{optimizationResult.recommendation.description}</p></div><div className="optimizer-uplift"><span>{optimizationTarget === "earnings" ? "Worst-case NII change" : "EVE loss reduction"}</span><strong>{formatMoney(optimizationTarget === "earnings" ? optimizationResult.proposedMetrics.worstAnnualNii - optimizationResult.baselineMetrics.worstAnnualNii : optimizationResult.baselineMetrics.worstEveLoss - optimizationResult.proposedMetrics.worstEveLoss)}</strong></div></div>
+            {optimizationResult.status === "infeasible" && <div className="callout warn" role="alert" style={{ marginTop: 16 }}>No candidate met the limit. Current positions are shown for comparison; no trade recommendation is available.</div>}
+            {optimizationResult.recommendation.changes.length > 0 && <ul className="hedge-actions">{optimizationResult.recommendation.changes.map((change) => <li key={change.bucket}><strong>{change.bucket === "short" ? "Short" : change.bucket === "medium" ? "Medium" : "Long"} bucket:</strong> adjust by {formatMoney(change.notionalChange)} {change.direction === "pay-fixed" ? "pay fixed / receive floating" : "receive fixed / pay floating"}.</li>)}</ul>}
+            <div className="grid grid-3" style={{ margin: "18px 0" }}><div className="callout"><strong>Worst-case annual NII</strong><br />Current {formatMoney(optimizationResult.baselineMetrics.worstAnnualNii)}<br />Proposed {formatMoney(optimizationResult.proposedMetrics.worstAnnualNii)}</div><div className="callout"><strong>Worst EVE loss / Tier 1</strong><br />Current {optimizationResult.baselineMetrics.eveLossPercent.toFixed(2)}%<br />Proposed {optimizationResult.proposedMetrics.eveLossPercent.toFixed(2)}%</div><div className="callout"><strong>Active constraint</strong><br />{optimizationTarget === "earnings" ? <>EVE loss ≤ {optimizationResult.constraints.maxEveLossPercent.toFixed(1)}%</> : <>Annual NII ≥ {formatMoney(optimizationResult.constraints.minAnnualNii)}</>}<br />{optimizationResult.feasibleCandidates} feasible strategies</div></div>
+            <h3 className="section-title">Hedge positions by maturity</h3>
+            <div className="table-wrap" style={{ margin: "12px 0 20px" }}><table className="data-table"><caption className="chart-summary">Current and proposed synthetic fixed/floating swap positions</caption><thead><tr><th>Maturity bucket</th><th>Current position</th><th>Proposed position</th><th className="num">Synthetic fixed rate</th></tr></thead><tbody>{optimizationResult.baselinePositions.map((current, index) => { const proposed = optimizationResult.proposedPositions[index]!; return <tr key={current.bucket}><td><strong>{current.label}</strong></td><td>{current.direction === "pay-fixed" ? "Pay fixed / receive floating" : "Receive fixed / pay floating"}<br />{formatMoney(current.notional)}</td><td>{proposed.direction === "pay-fixed" ? "Pay fixed / receive floating" : "Receive fixed / pay floating"}<br />{formatMoney(proposed.notional)}</td><td className="num">{formatRate(current.fixedRate)}</td></tr>; })}</tbody></table></div>
+            <h3 className="section-title">Scenario comparison</h3>
+            <p className="helper">EVE loss is the adverse change in present value, divided by synthetic Tier 1 capital. Favorable value changes count as zero loss.</p>
+            <div className="table-wrap" style={{ marginTop: 12 }}><table className="data-table" data-testid="hedge-scenario-results"><caption className="chart-summary">Twelve-month NII and worst adverse EVE change as a percent of synthetic Tier 1 capital</caption><thead><tr><th>Scenario</th><th className="num">Current NII</th><th className="num">Proposed NII</th><th className="num">NII change</th><th className="num">Current EVE loss</th><th className="num">Proposed EVE loss</th></tr></thead><tbody>{optimizationResult.scenarioResults.map((item) => <tr key={item.scenarioId}><td><strong>{item.scenarioName}</strong></td><td className="num">{formatMoney(item.baselineAnnualNii)}</td><td className="num">{formatMoney(item.proposedAnnualNii)}</td><td className="num">{formatMoney(item.niiChange)}</td><td className="num">{item.baselineEveLossPercent.toFixed(2)}%</td><td className="num">{item.proposedEveLossPercent.toFixed(2)}%</td></tr>)}</tbody></table></div>
+            <details className="callout" style={{ marginTop: 16 }}><summary><strong>Inspect hedge and valuation assumptions</strong></summary><div className="stack" style={{ gap: 10, marginTop: 12 }}><p>Model {optimizationResult.assumptions.modelVersion} · Synthetic Tier 1 capital {formatMoney(optimizationResult.assumptions.tier1Capital)} · {optimizationResult.searchedCandidates} candidates evaluated</p><p>{optimizationResult.assumptions.discountMethod}</p><p>{optimizationResult.assumptions.eveShockMethod}</p><p>{optimizationResult.assumptions.couponMethod}</p><div className="table-wrap"><table className="data-table"><thead><tr><th>Product</th><th className="num">Assumed maturity</th><th className="num">Monthly runoff</th><th>Coupon behavior</th></tr></thead><tbody>{optimizationResult.assumptions.productProfiles.map((profile) => <tr key={profile.productId}><td>{profile.productName}</td><td className="num">{profile.maturityMonths} months</td><td className="num">{formatRate(profile.monthlyRunoffRate)}</td><td>{profile.couponBehavior}</td></tr>)}</tbody></table></div><ul>{optimizationResult.assumptions.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></div></details>
+            <div className="callout warn" style={{ marginTop: 16 }}><strong>Treasury review required.</strong> These are synthetic swap and maturity assumptions. Review exposures, hedge accounting, market execution, and bank-specific limits before considering any trade.</div>
           </div>}
         </div>
       </section>}

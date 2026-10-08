@@ -8,7 +8,7 @@ import {
 import { RateResponseCurve } from "@/components/visualizations";
 import { CardHeader, ConfidenceRing, PageHeader, StatusChip } from "@/components/primitives";
 import { isEngineActiveAssumptionField, useStudio } from "@/components/studio-provider";
-import { buildRateResponseCurve, calculateTargetClientRate, volumeMultiplierFromSensitivity } from "@/lib/engine";
+import { buildRateResponseCurve, calculateTargetClientRate, productVolumeSignal, volumeMultiplierFromSensitivity } from "@/lib/engine";
 import type { SourceType, VolumeSensitivity } from "@/lib/domain";
 import { downloadFile, formatPercent, formatRate } from "@/lib/format";
 import { products, riskFactors, SYNTHETIC_LABEL } from "@/lib/seeds";
@@ -67,11 +67,10 @@ export default function HypothesisBookPage() {
     ?? 0;
   const baseDriverPoint = currentRun.snapshot.riskFactors.find((item) => item.id === selectedRunVolumeSensitivity.driverFactorId)?.baseValue ?? 0;
   const volumeDriver = riskFactors.find((item) => item.id === volumeSensitivity.driverFactorId)!;
-  const currentOfferedRate = scenarioPoint?.clientRate ?? domainProduct.baseClientRate;
-  const engineVolumeSignal = selectedProduct.side === "liability"
-    ? (currentOfferedRate - driverPoint) - (domainProduct.baseClientRate - baseDriverPoint)
-    : driverPoint - baseDriverPoint;
-  const volumeDisplaySignal = selectedProduct.side === "liability" ? -engineVolumeSignal : engineVolumeSignal;
+  const selectedRunProduct = currentRun.snapshot.products.find((item) => item.id === selectedProduct.id) ?? domainProduct;
+  const currentOfferedRate = scenarioPoint?.clientRate ?? selectedRunProduct.baseClientRate;
+  const volumeDisplaySignal = productVolumeSignal(selectedRunProduct, currentOfferedRate, driverPoint, baseDriverPoint);
+  const fixedBookPrepayment = domainProduct.assetLiabilityType === "asset" && domainProduct.rateType === "fixed";
   const dependencyDrivers = [...new Set([
     riskFactors.find((item) => item.id === selectedProduct.referenceRateId)?.name ?? selectedProduct.referenceRateId,
     sensitivity.competitorFactorId ? (riskFactors.find((item) => item.id === sensitivity.competitorFactorId)?.name ?? sensitivity.competitorFactorId) : null,
@@ -107,8 +106,10 @@ export default function HypothesisBookPage() {
     ? "Existing-book coupon stays fixed; new-production offer follows the 30Y mortgage rate plus margin."
     : selectedProduct.competitorRelationship;
   const volumeRuleLabel = selectedProduct.side === "liability"
-    ? `Balances decline as the ${volumeDriver.name.toLowerCase()} premium over the client rate widens.`
-    : `Balances respond to the absolute move in ${volumeDriver.name.toLowerCase()} with a ${volumeSensitivity.adjustmentLagMonths}-month lag.`;
+    ? `Balances increase as the offered client rate rises, holding competitor rates constant, and decrease when competitor offers become more attractive. The response has a ${volumeSensitivity.adjustmentLagMonths}-month lag.`
+    : fixedBookPrepayment
+      ? "Higher offered rates reduce demand for new mortgages. The existing fixed-coupon book is modeled separately: a higher prepayment index reduces retained balances; slower prepayments can retain more balances when market rates rise."
+      : `Loan demand and utilization decrease as the actual client borrowing rate rises, with a ${volumeSensitivity.adjustmentLagMonths}-month lag. Caps and floors are applied before the volume response.`;
   const completeness = Math.round(assumptions.filter((item) => item.status !== "unknown" && item.status !== "rejected").length / assumptions.length * 100);
   const approved = assumptions.filter((item) => item.status === "approved").length;
   const openReviewItems = assumptions.filter((item) => item.status !== "approved");
@@ -186,7 +187,7 @@ export default function HypothesisBookPage() {
       <section className="grid grid-3" style={{ marginTop: 16 }} aria-label={`${selectedProduct.shortName} modeling scope`}>
         <div className="card card-pad"><div className="kpi-label">Pricing application</div><div className="logic-title">{pricingScopeLabel}</div><p className="section-copy">{pricingScopeDescription}</p></div>
         <div className="card card-pad"><div className="kpi-label">Rate relationship</div><div className="logic-title">{sensitivity.pricingMechanic.replaceAll("-", " ")}</div><p className="section-copy">{rateRuleLabel}</p></div>
-        <div className="card card-pad"><div className="kpi-label">Volume relationship</div><div className="logic-title">{selectedProduct.side === "liability" ? "Market premium → lower balance" : `${volumeDriver.name} → balance path`}</div><p className="section-copy">{volumeRuleLabel}</p><button className="mini-btn" style={{ marginTop: 10 }} onClick={openCopilotReview}><Bot size={12} />Ask Copilot to challenge this logic</button></div>
+        <div className="card card-pad"><div className="kpi-label">Volume relationship</div><div className="logic-title">{selectedProduct.side === "liability" ? "Higher offered rate → higher balance" : fixedBookPrepayment ? "New demand and existing-book runoff" : "Higher borrowing rate → lower demand"}</div><p className="section-copy">{volumeRuleLabel}</p><button className="mini-btn" style={{ marginTop: 10 }} onClick={openCopilotReview}><Bot size={12} />Ask Copilot to challenge this logic</button></div>
       </section>
 
       <section className="grid grid-2" style={{ marginTop: 16 }}>
@@ -195,8 +196,8 @@ export default function HypothesisBookPage() {
           <div className="card-body"><RateResponseCurve data={curve} lowerInflectionRate={curveSensitivity.lowerInflectionRate} upperInflectionRate={curveSensitivity.upperInflectionRate} current={{ referenceRate: factor.baseValue, clientRate: displayedRate(factor.baseValue), label: "Base" }} scenario={{ referenceRate: scenarioReferenceRate, clientRate: displayedRate(scenarioReferenceRate), label: "Selected run" }} height={250} />{selectedProduct.pricingScope === "new-production-only" && <div className="callout" style={{ marginTop: 8 }}><strong>Scope control:</strong> this curve governs new-production pricing only. Existing-book NII continues to use the fixed contractual coupon until a reviewed production-flow assumption is added.</div>}{selectedProduct.pricingScope === "new-and-renewal" && <div className="callout" style={{ marginTop: 8 }}><strong>Scope control:</strong> the offer applies to new and renewed balances; weighted maturity and the reviewed repricing lag proxy how it enters the modeled book.</div>}</div>
         </div>
         <div className="card">
-          <CardHeader title="Volume sensitivity S-curve" caption={selectedProduct.side === "liability" ? "Shown against the market-rate premium over the client rate, so deposit balances slope downward as the product becomes less competitive." : `Shown against the absolute move in ${volumeDriver.name}; the rose line marks the immutable selected-run driver move.`} />
-          <div className="card-body"><VolumeCurve sensitivity={volumeSensitivity} marker={volumeDisplaySignal} driverUnit={volumeDriver.unit} xLabel={selectedProduct.side === "liability" ? "Market-rate premium over client rate" : `${volumeDriver.name} move`} invertSignal={selectedProduct.side === "liability"} /><div className="legend" style={{ justifyContent: "center" }}><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--teal)" }} /> Working-book engine response</span><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--rose)" }} /> Selected-run marker</span></div></div>
+          <CardHeader title="Volume sensitivity S-curve" caption={selectedProduct.side === "liability" ? "Deposit volume increases with the offered client rate, holding competitor rates constant. The marker reflects the selected run’s change in rate advantage versus competitors." : fixedBookPrepayment ? "Existing-book retention versus prepayment index, separate from new-loan demand. New mortgage demand decreases with higher offered rates; origination flows require a reviewed assumption before entering NII." : "Loan demand decreases with the actual client borrowing rate after caps and floors. The marker reflects the selected run’s client-rate change."} />
+          <div className="card-body"><VolumeCurve sensitivity={volumeSensitivity} marker={volumeDisplaySignal} driverUnit={fixedBookPrepayment ? volumeDriver.unit : "%"} xLabel={selectedProduct.side === "liability" ? "Client-rate advantage vs competitors (change)" : fixedBookPrepayment ? `${volumeDriver.name} move` : "Client borrowing-rate change"} /><div className="legend" style={{ justifyContent: "center" }}><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--teal)" }} /> Working-book engine response</span><span className="legend-item"><span className="legend-swatch" style={{ background: "var(--rose)" }} /> Selected-run marker</span></div></div>
         </div>
       </section>
 
@@ -225,13 +226,13 @@ export default function HypothesisBookPage() {
 
 function FragmentRow({ children }: { children: React.ReactNode }) { return <>{children}</>; }
 
-function VolumeCurve({ sensitivity, marker, driverUnit, xLabel, invertSignal }: { sensitivity: VolumeSensitivity; marker: number; driverUnit: string; xLabel: string; invertSignal: boolean }) {
+function VolumeCurve({ sensitivity, marker, driverUnit, xLabel }: { sensitivity: VolumeSensitivity; marker: number; driverUnit: string; xLabel: string }) {
   const min = sensitivity.lowerBoundMultiplier;
   const max = sensitivity.upperBoundMultiplier;
   const extent = driverUnit === "%" ? 0.03 : Math.max(0.5, Math.abs(marker) * 1.2);
   const points = Array.from({ length: 61 }, (_, index) => {
     const x = -extent + index * (extent * 2 / 60);
-    const y = volumeMultiplierFromSensitivity(invertSignal ? -x : x, 0, sensitivity);
+    const y = volumeMultiplierFromSensitivity(x, 0, sensitivity);
     return { x, y };
   });
   const xPx = (x: number) => 35 + (x + extent) / (extent * 2) * 420;

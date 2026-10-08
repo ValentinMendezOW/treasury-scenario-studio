@@ -15,8 +15,7 @@ async function gotoHydrated(page: Page, path: string): Promise<Response> {
   const response = await statePromise;
   expect(response.ok()).toBeTruthy();
   await response.finished();
-  await page.evaluate(() => new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(page.getByTestId("mock-ai-indicator")).toContainText("Audit store: ready");
   return response;
 }
 
@@ -646,8 +645,10 @@ test("setup explicitly supports mock mode with no browser-side API key field", a
 });
 
 test("scenario exports are auditable and the executive brief is ready for browser print", async ({ page }) => {
-  await gotoHydrated(page, "/outcomes");
+  const stateResponse = await gotoHydrated(page, "/outcomes");
+  const state = await stateResponse.json() as { latestRun: { run: { id: string; engineVersion: string } } };
   const runId = await displayedRunId(page);
+  expect(runId).toBe(state.latestRun.run.id);
 
   const csvPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "CSV" }).click();
@@ -679,7 +680,7 @@ test("scenario exports are auditable and the executive brief is ready for browse
     run: { id: string; engineVersion: string; assumptionSnapshotVersion: string };
   };
   expect(exported.disclaimer).toContain(syntheticLabel);
-  expect(exported.run).toMatchObject({ id: runId, engineVersion: "1.0.0" });
+  expect(exported.run).toMatchObject({ id: runId, engineVersion: state.latestRun.run.engineVersion });
   expect(exported.run.assumptionSnapshotVersion).toMatch(/^AS-/);
 
   await page.getByRole("link", { name: /Executive brief/ }).first().click();
@@ -709,7 +710,9 @@ test("scenario exports are auditable and the executive brief is ready for browse
   expect(pdf.byteLength).toBeGreaterThan(10_000);
 });
 
-test("feedback workflow exposes product logic and a deterministic multi-scenario optimizer", async ({ page }) => {
+test("feedback workflow exposes product price-volume logic and constrained treasury hedging", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await gotoHydrated(page, "/capture");
   const guide = page.getByRole("list", { name: "Interview decision framework" });
   await expect(guide.getByRole("listitem")).toHaveCount(5);
@@ -726,11 +729,24 @@ test("feedback workflow exposes product logic and a deterministic multi-scenario
   await page.getByRole("region", { name: "Mortgages modeling scope" }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(process.cwd(), "artifacts", "screenshots", "09-hypothesis-product-logic.png"), animations: "disabled" });
 
-  await page.getByLabel("Filter by product").selectOption("retail-nib-dda");
-  const volumeCard = page.locator(".card").filter({ hasText: "Market-rate premium over the client rate" }).first();
-  const curvePath = await volumeCard.locator('path[stroke="#138a78"]').getAttribute("d");
-  const coordinates = [...(curvePath ?? "").matchAll(/[ML]([\d.]+),([\d.]+)/g)].map((match) => Number(match[2]));
-  expect(coordinates.at(-1)).toBeGreaterThan(coordinates[0] ?? 0);
+  for (const productId of ["retail-savings", "retail-term", "heloc-floating", "commercial-ci"]) {
+    await page.getByLabel("Filter by product").selectOption(productId);
+    const volumeCard = page.locator(".card").filter({ has: page.getByRole("heading", { name: "Volume sensitivity S-curve" }) });
+    const curvePath = await volumeCard.locator('path[stroke="#138a78"]').getAttribute("d");
+    const coordinates = [...(curvePath ?? "").matchAll(/[ML]([\d.]+),([\d.]+)/g)].map((match) => Number(match[2]));
+    expect(coordinates.length).toBeGreaterThan(2);
+    // SVG y increases downward: deposits rise with offered price; lending falls.
+    if (productId.startsWith("retail-")) {
+      expect(coordinates.at(-1)).toBeLessThan(coordinates[0]!);
+      await expect(volumeCard).toContainText("Deposit volume increases with the offered client rate");
+    } else {
+      expect(coordinates.at(-1)).toBeGreaterThan(coordinates[0]!);
+      await expect(volumeCard).toContainText("Loan demand decreases with the actual client borrowing rate");
+    }
+    if (productId === "retail-savings") {
+      await volumeCard.screenshot({ path: join(process.cwd(), "artifacts", "screenshots", "11-deposit-volume-response.png"), animations: "disabled" });
+    }
+  }
   await page.getByRole("button", { name: "Ask Copilot to challenge this logic" }).click();
   const copilot = page.getByTestId("scenario-copilot-panel");
   await expect(copilot).toBeVisible();
@@ -738,15 +754,53 @@ test("feedback workflow exposes product logic and a deterministic multi-scenario
   await copilot.getByRole("button", { name: "Close Scenario Copilot" }).click();
 
   await gotoHydrated(page, "/scenarios");
+  const stateBefore = await (await page.request.get("/api/state")).json() as Record<string, unknown>;
   await page.getByTestId("optimizer-tab").click();
   const optimizer = page.getByTestId("balance-sheet-optimizer");
+  const evaluate = optimizer.getByRole("button", { name: "Evaluate hedge strategies" });
   await expect(optimizer.getByText("Scenarios (3 selected)")).toBeVisible();
-  await optimizer.getByRole("button", { name: "Evaluate constrained shifts" }).click();
-  await expect(optimizer.getByText("Recommended constrained action")).toBeVisible();
+  await expect(optimizer.getByLabel("Main target")).toHaveValue("earnings");
+  await expect(optimizer.getByLabel("Maximum EVE loss (% of Tier 1 capital)")).toHaveValue("10");
+  await expect(evaluate).toBeDisabled();
+  await expect(page.getByTestId("run-optimizer")).toBeDisabled();
+  await optimizer.getByTestId("confirm-calculation-assumptions").click();
+  await expect(evaluate).toBeEnabled();
+  await expect(page.getByTestId("run-optimizer")).toBeEnabled();
+  await evaluate.click();
+  await expect(optimizer.getByText("Recommended hedge strategy")).toBeVisible();
   await expect(optimizer.getByText("Proposal only")).toBeVisible();
-  await expect(optimizer.getByRole("row")).toHaveCount(4);
+  const scenarioResults = optimizer.getByTestId("hedge-scenario-results");
+  await expect(scenarioResults.getByRole("row")).toHaveCount(4);
+  for (const row of await scenarioResults.locator("tbody tr").all()) {
+    expect(Number((await row.locator("td").last().innerText()).replace("%", ""))).toBeLessThanOrEqual(10);
+  }
+  await expect(optimizer.getByText("Portfolio balances stay fixed for the hedge search.", { exact: false })).toBeVisible();
   const toast = page.locator(".toast");
   if (await toast.isVisible()) await expect(toast).toBeHidden({ timeout: 5_000 });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "auto" }));
   await page.screenshot({ path: join(process.cwd(), "artifacts", "screenshots", "10-balance-sheet-optimizer.png"), animations: "disabled" });
+
+  await optimizer.getByLabel("Main target").selectOption("value");
+  await expect(optimizer.getByLabel("Minimum annual NII (USD millions)")).toHaveValue("");
+  await evaluate.click();
+  await expect(optimizer.getByText("Recommended hedge strategy")).toBeVisible();
+  await expect(optimizer.getByText("Annual NII ≥", { exact: false })).toBeVisible();
+  await optimizer.getByLabel("Minimum annual NII (USD millions)").fill("1000000");
+  await evaluate.click();
+  await expect(optimizer.getByText("No feasible strategy", { exact: true })).toBeVisible();
+  await expect(optimizer.getByRole("alert").filter({ hasText: "No candidate met the limit" })).toBeVisible();
+  await expect(optimizer.getByText("Recommended hedge strategy")).toHaveCount(0);
+
+  await optimizer.getByLabel("Main target").selectOption("earnings");
+  await optimizer.getByLabel("Maximum EVE loss (% of Tier 1 capital)").fill("101");
+  await expect(evaluate).toBeDisabled();
+  await expect(optimizer.getByRole("alert").filter({ hasText: "Enter a valid risk limit" })).toBeVisible();
+  await optimizer.getByLabel("Maximum EVE loss (% of Tier 1 capital)").fill("10");
+  const scenarioChoices = optimizer.getByRole("checkbox");
+  await scenarioChoices.nth(1).uncheck();
+  await scenarioChoices.nth(2).uncheck();
+  await expect(evaluate).toBeDisabled();
+  await expect(optimizer.getByRole("alert").filter({ hasText: "Select at least two scenarios" })).toBeVisible();
+  const stateAfter = await (await page.request.get("/api/state")).json() as Record<string, unknown>;
+  for (const field of ["products", "assumptions", "runs"]) expect(stateAfter[field]).toEqual(stateBefore[field]);
 });
